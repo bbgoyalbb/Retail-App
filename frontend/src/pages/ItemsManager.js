@@ -36,7 +36,7 @@ const Row = ({ index, style, data }) => {
     return null;
   }
 
-  const { group, showDate, isSelected, selectRef, setTailoringGroup, setAddonGroup, setShowFormatDialog, listRef, savedScrollPos } = data[index];
+  const { group, showDate, isSelected, selectRef, setTailoringGroup, setAddonGroup, setShowFormatDialog, listRef, savedScrollPos, onSettle } = data[index];
   if (!group) return null;
 
   const safeGroup = {
@@ -118,6 +118,9 @@ const Row = ({ index, style, data }) => {
             <Button variant="ghost" size="icon" className="h-8 w-8 text-info hover:bg-info/10" onClick={() => { savedScrollPos.current = listRef.current?.state?.scrollOffset || 0; setTailoringGroup(group); }} aria-label="Open tailoring"><Scissors size={14} weight="bold" aria-hidden="true"/></Button>
             <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:bg-primary/10" onClick={() => { savedScrollPos.current = listRef.current?.state?.scrollOffset || 0; setAddonGroup(group); }} aria-label="Open add-ons"><Tag size={14} weight="bold" aria-hidden="true"/></Button>
             <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:bg-muted/50" onClick={() => setShowFormatDialog(safeGroup.ref)} aria-label="View invoice"><Printer size={14} weight="bold" aria-hidden="true"/></Button>
+            {onSettle && (
+              <Button variant="ghost" size="icon" className="h-8 w-8 text-success hover:bg-success/10" onClick={onSettle} aria-label={safeGroup.totals.pending > 0 ? "Settle payment" : "Edit settlement"} title={safeGroup.totals.pending > 0 ? "Settle payment" : "Edit settlement"}><Wallet size={14} weight="bold" aria-hidden="true"/></Button>
+            )}
           </div>
         </div>
       </div>
@@ -1082,7 +1085,8 @@ return (
                   setAddonGroup,
                   setShowFormatDialog,
                   listRef,
-                  savedScrollPos
+                  savedScrollPos,
+                  onSettle: () => setSettlementOrders([{ ref: group.ref, name: group.name || "" }])
                 };
               });
 

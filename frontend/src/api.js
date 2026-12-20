@@ -183,6 +183,15 @@ export const processSettlement = (data, optimisticCallbacks = null) => {
     });
 };
 
+export const getSettlementDetails = (ref) => api.get("/settlements/details", { params: { ref } });
+
+export const editSettlement = (data) => api.post("/settlements/edit", data)
+  .then(res => {
+    invalidateDashboardCache();
+    invalidateCustomersCache();
+    return res;
+  });
+
 export const getDaybook = (params) => api.get("/daybook", { params });
 let _daybookDatesCache = null;
 let _daybookDatesCacheTime = 0;

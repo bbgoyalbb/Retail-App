@@ -483,6 +483,12 @@ export default function OrderDetailPane({ selectedGroups = [], advances = [], on
   // Check if all selected orders belong to the same customer
   const isSameCustomer = selectedGroups.length > 0 && new Set(selectedGroups.map(g => g.name?.trim()?.toLowerCase()).filter(Boolean)).size <= 1;
 
+  // True when every selected order is fully settled — pay button becomes an edit action
+  const allSettled = selectedGroups.length > 0 && selectedGroups.every(g => {
+    const adv = (Array.isArray(advances) ? advances : []).filter(a => a.ref === g.ref).reduce((s, a) => s + (a.amount || 0), 0);
+    return (g.totals?.total || 0) > 0 && ((g.totals?.pending || 0) - adv) <= 0;
+  });
+
   const handleCreateGroup = () => {
     // Since we don't have item selection in OrderDetailPane, show all items for grouping
     // but do not preselect all articles when creating a new group.
@@ -634,7 +640,9 @@ export default function OrderDetailPane({ selectedGroups = [], advances = [], on
             className="w-full h-11 text-xs font-black uppercase tracking-[0.3em] gap-3 bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-primary/20 transition-all hover:scale-[1.01] active:scale-[0.99]"
           >
             <CurrencyDollar size={18} weight="bold" />
-            {selectedGroups.length > 1 ? `Settle ${selectedGroups.length} Orders` : "Settle Payment"}
+            {allSettled
+              ? "Edit Settlement"
+              : selectedGroups.length > 1 ? `Settle ${selectedGroups.length} Orders` : "Settle Payment"}
           </Button>
         </div>
       )}

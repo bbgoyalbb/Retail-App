@@ -14,7 +14,7 @@ from .deps import get_db, get_current_user_dep
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
 import auth as auth_module
 from auth import audit_log
-from .models import SettlementRequest
+from .models import SettlementRequest, SettlementEditRequest
 
 router = APIRouter()
 
@@ -64,6 +64,10 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
     # Fix: Use the specific advance_amount provided by frontend without additional rounding
     # Frontend already handles distribution correctly, so use the exact amount
     advance_to_use = req.advance_amount if req.use_advance else 0.0
+
+    if advance_to_use > available_advance + 0.01:
+        raise HTTPException(status_code=400,
+            detail=f"Advance shortfall: tried to use ₹{advance_to_use:.2f} but only ₹{available_advance:.2f} advance available for this order")
 
     # Fix: Remove payment shortfall check when use_advance is true
     # The frontend distributes fresh payment and advance proportionally, so some orders may get 0 fresh payment
@@ -159,6 +163,215 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
     })
 
     return {"message": "Settlement processed successfully"}
+
+# ==========================================
+# SETTLEMENT DETAILS / EDIT
+# ==========================================
+
+_SETTLE_CATS = [
+    ("fabric",     "fabric_amount",     "fabric_received",     "fabric_pending",     "fabric_pay_mode",     "fabric_pay_date"),
+    ("tailoring",  "tailoring_amount",  "tailoring_received",  "tailoring_pending",  "tailoring_pay_mode",  "tailoring_pay_date"),
+    ("embroidery", "embroidery_amount", "embroidery_received", "embroidery_pending", "embroidery_pay_mode", "embroidery_pay_date"),
+    ("addon",      "addon_amount",      "addon_received",      "addon_pending",      "addon_pay_mode",      "addon_pay_date"),
+]
+
+def _settled_items_for_cat(items, cat):
+    _, amt_f, _, pend_f, mode_f, _ = cat
+    return [i for i in items
+            if str(i.get(mode_f, "")).startswith("Settled")
+            and (round_money(i.get(amt_f, 0)) > 0 or round_money(i.get(pend_f, 0)) > 0)]
+
+def _mode_counter(items, mode_f):
+    counts = {}
+    for i in items:
+        m = str(i.get(mode_f, "") or "")
+        if m:
+            counts[m] = counts.get(m, 0) + 1
+    return max(counts.items(), key=lambda kv: kv[1])[0] if counts else ""
+
+def _date_counter(items, date_f):
+    counts = {}
+    for i in items:
+        d = i.get(date_f, "")
+        if d:
+            counts[d] = counts.get(d, 0) + 1
+    return max(counts.items(), key=lambda kv: kv[1])[0] if counts else ""
+
+def _advance_split(advances, old_dates):
+    """Return (advance_consumed, new_advance_collected) for a settled order."""
+    consumed = 0.0
+    new_adv = 0.0
+    for a in advances:
+        amt = round_money(a.get("amount", 0))
+        mode = a.get("mode", "")
+        if amt < 0 and mode == "Adjusted":
+            consumed += -amt
+        elif amt > 0 and mode != "Adjusted" and not a.get("tally") and a.get("date") in old_dates:
+            new_adv += amt
+    return round_money(consumed), round_money(new_adv)
+
+@router.get("/settlements/details")
+async def get_settlement_details(ref: str = Query(...), db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    items = await db.items.find({"ref": ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500)
+    advances = await db.advances.find({"ref": ref}, {"_id": 0}).to_list(500)
+
+    categories = {}
+    old_dates = set()
+    total_received = 0.0
+    for cat in _SETTLE_CATS:
+        key, amt_f, rec_f, pend_f, mode_f, date_f = cat
+        eligible = _settled_items_for_cat(items, cat)
+        if not eligible:
+            continue
+        categories[key] = {
+            "received": round_money(sum(round_money(i.get(rec_f, 0)) for i in eligible)),
+            "amount":   round_money(sum(round_money(i.get(amt_f, 0)) for i in eligible)),
+            "pending":  round_money(sum(round_money(i.get(pend_f, 0)) for i in eligible)),
+            "pay_date": _date_counter(eligible, date_f),
+            "pay_mode": _mode_counter(eligible, mode_f),
+        }
+        total_received = round_money(total_received + categories[key]["received"])
+        if categories[key]["pay_date"]:
+            old_dates.add(categories[key]["pay_date"])
+
+    consumed, new_adv = _advance_split(advances, old_dates)
+    # fresh payment = total received in categories - advance consumed + new advance collected
+    amount_received = round_money(total_received - consumed + new_adv)
+
+    return {
+        "ref": ref,
+        "is_settled": len(categories) > 0,
+        "categories": categories,
+        "amount_received": amount_received,
+        "advance_used": consumed,
+        "new_advance": new_adv,
+        "advances": advances,
+    }
+
+@router.post("/settlements/edit")
+async def edit_settlement(req: SettlementEditRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    modes_list = [m.strip() for m in req.payment_modes if m and m.strip()]
+    modes_str = ", ".join(modes_list) if modes_list else "Cash"
+    if req.amount_received < 0:
+        raise HTTPException(status_code=400, detail="Amount received cannot be negative")
+
+    items = await db.items.find({"ref": req.ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500)
+
+    # Collect settled categories and their eligible items
+    cat_data = {}
+    old_dates = set()
+    for cat in _SETTLE_CATS:
+        eligible = _settled_items_for_cat(items, cat)
+        if eligible:
+            cat_data[cat[0]] = eligible
+            d = _date_counter(eligible, cat[5])
+            if d:
+                old_dates.add(d)
+
+    if not cat_data:
+        raise HTTPException(status_code=400, detail="No settled categories found for this order")
+
+    advances = await db.advances.find({"ref": req.ref}, {"_id": 0}).to_list(500)
+    consumed, new_adv = _advance_split(advances, old_dates)
+
+    # Target total to distribute across settled categories:
+    # fresh payment covers (categories total - advance applied + new advance collected)
+    target_total = max(0.0, round_money(req.amount_received - new_adv + consumed))
+
+    # Distribute target across categories pro-rata by category amount
+    cat_keys = list(cat_data.keys())
+    cat_totals = {}
+    for cat in _SETTLE_CATS:
+        key, amt_f, rec_f, _, _, _ = cat
+        if key not in cat_data:
+            continue
+        eligible = cat_data[key]
+        cat_totals[key] = {
+            "old_received": round_money(sum(round_money(i.get(rec_f, 0)) for i in eligible)),
+            "weight": round_money(sum(round_money(i.get(amt_f, 0)) for i in eligible)),
+        }
+
+    grand_weight = sum(v["weight"] for v in cat_totals.values())
+    if grand_weight <= 0:
+        # Fallback: weight by old received totals
+        grand_weight = sum(v["old_received"] for v in cat_totals.values())
+        for v in cat_totals.values():
+            v["weight"] = v["old_received"]
+    if grand_weight <= 0:
+        grand_weight = len(cat_totals)
+        for v in cat_totals.values():
+            v["weight"] = 1
+
+    cat_alloc = {}
+    running = 0.0
+    for idx, key in enumerate(cat_keys):
+        if idx == len(cat_keys) - 1:
+            cat_alloc[key] = round_money(target_total - running)
+        else:
+            share = round_money((cat_totals[key]["weight"] / grand_weight) * target_total)
+            cat_alloc[key] = share
+            running = round_money(running + share)
+
+    # Apply per-item updates
+    bulk_ops = []
+    for cat in _SETTLE_CATS:
+        key, amt_f, rec_f, pend_f, mode_f, date_f = cat
+        if key not in cat_data:
+            continue
+        eligible = cat_data[key]
+        delta = round_money(cat_alloc[key] - cat_totals[key]["old_received"])
+        if abs(delta) < 0.005 and req.payment_date == _date_counter(eligible, date_f) and _mode_counter(eligible, mode_f) == f"Settled - {modes_str}":
+            continue
+
+        total_weight = sum(round_money(i.get(amt_f, 0)) for i in eligible)
+        running_item = 0.0
+        for idx, item in enumerate(eligible):
+            weight = round_money(item.get(amt_f, 0))
+            if idx == len(eligible) - 1:
+                share = round_money(delta - running_item)
+            elif total_weight > 0:
+                share = round_money((weight / total_weight) * delta)
+                running_item = round_money(running_item + share)
+            else:
+                share = 0
+
+            new_received = round_money(round_money(item.get(rec_f, 0)) + share)
+            new_pending = round_money(round_money(item.get(pend_f, 0)) - share)
+            update = {
+                date_f: req.payment_date,
+                rec_f: new_received,
+                pend_f: new_pending,
+                mode_f: build_payment_mode_label(modes_list, new_pending, new_received),
+            }
+            bulk_ops.append(UpdateOne({"id": item["id"]}, {"$set": update}))
+
+    if bulk_ops:
+        await db.items.bulk_write(bulk_ops, ordered=False)
+
+    # Move settlement-created advance entries to the new date/mode
+    adv_ops = []
+    for adv in advances:
+        amt = round_money(adv.get("amount", 0))
+        mode = adv.get("mode", "")
+        is_adjustment = amt < 0 and mode == "Adjusted"
+        is_settle_adv = amt > 0 and mode != "Adjusted" and not adv.get("tally") and adv.get("date") in old_dates
+        if not (is_adjustment or is_settle_adv):
+            continue
+        upd = {"date": req.payment_date}
+        if is_settle_adv:
+            upd["mode"] = modes_str
+        adv_ops.append(UpdateOne({"id": adv["id"]}, {"$set": upd}))
+    if adv_ops:
+        await db.advances.bulk_write(adv_ops, ordered=False)
+
+    await audit_log(db, "settlement_edit", current_user, "bill", req.ref, {
+        "payment_date": req.payment_date,
+        "payment_modes": modes_list,
+        "amount_received": req.amount_received,
+        "categories_updated": list(cat_data.keys()),
+    })
+
+    return {"message": "Settlement updated successfully"}
 
 # ==========================================
 # DAYBOOK

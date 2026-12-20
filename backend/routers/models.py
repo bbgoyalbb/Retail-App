@@ -110,6 +110,13 @@ class SettlementRequest(BaseModel):
     allot_addon: float = 0
     allot_advance: float = 0
 
+class SettlementEditRequest(BaseModel):
+    ref: str
+    customer_name: str
+    payment_date: str
+    payment_modes: List[str]
+    amount_received: float = 0  # Corrected total fresh payment for the settled order
+
 class TallyRequest(BaseModel):
     entry_ids: List[str]
     category: str

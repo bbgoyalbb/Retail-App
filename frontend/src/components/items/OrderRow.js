@@ -74,17 +74,16 @@ export default function OrderRow({ group, selected, onSelect, onEdit, onDelete, 
           >
             <Printer size={14} aria-hidden="true" />
           </Button>
-          {!isSettled && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-muted-foreground hover:text-primary"
-              onClick={(e) => { e.stopPropagation(); onSettle(); }}
-              aria-label="Settle"
-            >
-              <Wallet size={14} aria-hidden="true" />
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-muted-foreground hover:text-primary"
+            onClick={(e) => { e.stopPropagation(); onSettle(); }}
+            aria-label={isSettled ? "Edit Settlement" : "Settle"}
+            title={isSettled ? "Edit Settlement" : "Settle"}
+          >
+            <Wallet size={14} aria-hidden="true" />
+          </Button>
           <Button
             variant="ghost"
             size="icon"
