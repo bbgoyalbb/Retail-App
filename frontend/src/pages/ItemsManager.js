@@ -358,6 +358,7 @@ export default function ItemsManager() {
   const [detailOpen, setDetailOpen]     = useState(false); // mobile toggle
   const scrollRef = useRef(null); // Ref for scrollable order list container
   const listRef = useRef(null); // Ref for react-window List
+  const wasSearchMode = useRef(false); // Tracks search->normal transition to restore full advances
   const savedScrollPos = useRef(0); // Save scroll position before modal opens (using listRef)
   const [listHeight, setListHeight] = useState(600); // Height for virtual list
   const [listWidth, setListWidth] = useState(0); // Width for virtual list (px)
@@ -527,7 +528,10 @@ export default function ItemsManager() {
 
   // Auto-run search when search mode is active
   useEffect(() => {
-    if (isSearchMode) { runSearch(1); }
+    if (isSearchMode) {
+      wasSearchMode.current = true;
+      runSearch(1);
+    }
     else {
       setSearchResults([]);
       setSearchPage(1);
@@ -535,6 +539,18 @@ export default function ItemsManager() {
       setHasMoreSearch(false);
       setSearchLoading(false);
       setSearchLoadingMore(false);
+      // runSearch replaces `advances` with only the searched refs' advances.
+      // On returning to the full list, restore advances for ALL refs so
+      // advance totals/balances are correct again.
+      if (wasSearchMode.current) {
+        wasSearchMode.current = false;
+        const allRefs = [...new Set(allItems.map(i => i?.ref).filter(Boolean))];
+        if (allRefs.length > 0) {
+          getAdvances({ refs: allRefs.join(",") })
+            .then(res => setAdvances(res.data || []))
+            .catch(() => {});
+        }
+      }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSearchMode, runSearch, debouncedName, searchCustomer, searchDateFrom, searchDateTo, searchStatus, searchPayment, searchMinAmt, searchMaxAmt]);
@@ -837,7 +853,7 @@ export default function ItemsManager() {
           return Array.from(existingMap.values());
         });
       }
-      loadData(true);
+      await refreshVisibleOrders(Array.from(affectedRefs));
       return;
     }
     // Items
@@ -876,7 +892,15 @@ export default function ItemsManager() {
     } catch {
       toast({ title: "Error", description: "Failed to delete", variant: "destructive" });
     }
-    setDelConfirm(null); invalidateItemsCache(); invalidateCustomersCache(); loadData(true);
+    // Drop deleted refs from selection + cache so they can't linger as ghosts
+    const deadRefs = delMode === "order"
+      ? [...new Set(delConfirm.items.map(i => i.ref).filter(Boolean))]
+      : [delConfirm.ref].filter(Boolean);
+    if (deadRefs.length > 0) {
+      setSelectedRefs(prev => { const n = new Set(prev); deadRefs.forEach(r => n.delete(r)); return n; });
+      setSelectionCache(prev => { const n = { ...prev }; deadRefs.forEach(r => delete n[r]); return n; });
+    }
+    setDelConfirm(null); invalidateItemsCache(); invalidateCustomersCache(); await refreshVisibleOrders();
   };
 
   const handleCancelOrder = async (group) => {
@@ -888,7 +912,7 @@ export default function ItemsManager() {
       description: ok===group.items.length?`Order ${group.ref} cancelled`:`${group.items.length-ok} items failed`,
       variant: ok===group.items.length?"default":"destructive"
     });
-    setCancelConfirm(null); invalidateItemsCache(); loadData(true);
+    setCancelConfirm(null); invalidateItemsCache(); await refreshVisibleOrders();
   };
 
   const handleCancelItem = async (item) => {
@@ -899,7 +923,7 @@ export default function ItemsManager() {
     } catch {
       toast({ title: "Error", description: "Failed to cancel article", variant: "destructive" });
     }
-    invalidateItemsCache(); loadData(true);
+    invalidateItemsCache(); await refreshVisibleOrders();
   };
 
   const cancelEdit = () => {
@@ -1055,7 +1079,7 @@ return (
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => { invalidateItemsCache(); invalidateAdvancesCache(); loadData(true); }}
+                onClick={() => refreshVisibleOrders()}
                 className={cn("h-8 w-8 text-muted-foreground hover:text-primary transition-all", loading && "animate-spin")}
                 aria-label="Refresh orders"
               >
@@ -1086,7 +1110,7 @@ return (
           </div>
 
           <div ref={scrollRef} className="flex-1 overflow-hidden custom-scrollbar">
-            {loading && (
+            {loading && refs.length === 0 && (
               <div className="p-4 space-y-3">
                 {Array.from({length:8}).map((_,i)=>(
                   <Skeleton key={i} className="h-20 w-full rounded-xl" />
@@ -1120,7 +1144,7 @@ return (
               </div>
             )}
 
-            {!loading && Array.isArray(refs) && refs.length > 0 && (() => {
+            {Array.isArray(refs) && refs.length > 0 && (() => {
               let lastDate = null;
               const itemData = refs.map(group => {
                 const showDate = group.date !== lastDate;
@@ -1551,7 +1575,7 @@ return (
         <SettlementPanel
           orders={settlementOrders}
           onClose={() => setSettlementOrders(null)}
-          onSuccess={() => { invalidateItemsCache(); invalidateAdvancesCache(); loadData(true); }}
+          onSuccess={() => { refreshVisibleOrders(); }}
         />
       )}
 
