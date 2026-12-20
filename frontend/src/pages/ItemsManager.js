@@ -36,7 +36,7 @@ const Row = ({ index, style, data }) => {
     return null;
   }
 
-  const { group, showDate, isSelected, selectRef, setTailoringGroup, setAddonGroup, setShowFormatDialog, listRef, savedScrollPos, onSettle } = data[index];
+  const { group, showDate, isSelected, selectRef, onToggleSelect, setTailoringGroup, setAddonGroup, setShowFormatDialog, listRef, savedScrollPos, onSettle } = data[index];
   if (!group) return null;
 
   const safeGroup = {
@@ -75,7 +75,7 @@ const Row = ({ index, style, data }) => {
             ? "bg-primary/[0.03] before:absolute before:left-0 before:top-0 before:bottom-0 before:w-1 before:bg-primary shadow-sm" 
             : "hover:bg-muted/30 border-l-4 border-l-transparent"
         )}
-        onClick={e => selectRef(safeGroup.ref, e.ctrlKey || e.metaKey || e.shiftKey)}
+        onClick={e => selectRef(safeGroup.ref, e.ctrlKey || e.metaKey || e.shiftKey, group)}
       >
         <div className="flex items-center gap-4 px-5 py-4">
           <div className="min-w-0 flex-1 space-y-1">
@@ -115,6 +115,16 @@ const Row = ({ index, style, data }) => {
           </div>
 
           <div className="flex items-center gap-1 opacity-100 transition-all" onClick={e => e.stopPropagation()}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn("h-8 w-8", isSelected ? "text-success bg-success/10" : "text-muted-foreground hover:bg-muted/50")}
+              onClick={() => onToggleSelect && onToggleSelect(group)}
+              aria-label={isSelected ? "Remove from selection" : "Add to selection"}
+              title={isSelected ? "Remove from selection" : "Add to selection (accumulates across searches)"}
+            >
+              {isSelected ? <Check size={14} weight="bold" aria-hidden="true" /> : <Plus size={14} weight="bold" aria-hidden="true" />}
+            </Button>
             <Button variant="ghost" size="icon" className="h-8 w-8 text-info hover:bg-info/10" onClick={() => { savedScrollPos.current = listRef.current?.state?.scrollOffset || 0; setTailoringGroup(group); }} aria-label="Open tailoring"><Scissors size={14} weight="bold" aria-hidden="true"/></Button>
             <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:bg-primary/10" onClick={() => { savedScrollPos.current = listRef.current?.state?.scrollOffset || 0; setAddonGroup(group); }} aria-label="Open add-ons"><Tag size={14} weight="bold" aria-hidden="true"/></Button>
             <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:bg-muted/50" onClick={() => setShowFormatDialog(safeGroup.ref)} aria-label="View invoice"><Printer size={14} weight="bold" aria-hidden="true"/></Button>
@@ -344,6 +354,7 @@ export default function ItemsManager() {
   // Panel state
   const [sidebarOpen, setSidebarOpen]   = useState(false);
   const [selectedRefs, setSelectedRefs] = useState(new Set());
+  const [selectionCache, setSelectionCache] = useState({}); // ref -> group snapshot, keeps selections alive across searches
   const [detailOpen, setDetailOpen]     = useState(false); // mobile toggle
   const scrollRef = useRef(null); // Ref for scrollable order list container
   const listRef = useRef(null); // Ref for react-window List
@@ -610,15 +621,29 @@ export default function ItemsManager() {
   }, [activeGroups, settledMap, isSearchMode, settleTab, sortDir]);
 
   const selectedGroups = useMemo(
-    () => Array.from(selectedRefs).map(ref => activeGroups[ref]).filter(Boolean),
-    [selectedRefs, activeGroups]
+    () => Array.from(selectedRefs).map(ref => activeGroups[ref] || selectionCache[ref]).filter(Boolean),
+    [selectedRefs, activeGroups, selectionCache]
   );
 
+  // Keep cached snapshots fresh whenever the underlying data reloads.
+  // Prefer `grouped` (complete item set) over `searchGrouped` (may hold only matching items).
   useEffect(() => {
-    const selectedRefsNeeded = Array.from(new Set(selectedGroups.map(g => g.ref).filter(Boolean)));
-    if (!selectedRefsNeeded.length) return;
+    setSelectionCache(prev => {
+      const merged = { ...(searchGrouped || {}), ...(grouped || {}) };
+      let changed = false;
+      const next = { ...prev };
+      Object.keys(prev).forEach(ref => {
+        if (merged[ref]) { next[ref] = merged[ref]; changed = true; }
+      });
+      return changed ? next : prev;
+    });
+  }, [grouped, searchGrouped]);
 
-    getAdvances({ refs: selectedRefsNeeded.join(",") })
+  useEffect(() => {
+    if (!selectedRefs.size) return;
+    const refsKey = Array.from(selectedRefs).sort().join(",");
+
+    getAdvances({ refs: refsKey })
       .then(res => {
         setAdvances(prev => {
           const existingMap = new Map(prev.map(a => [a.id, a]));
@@ -627,7 +652,8 @@ export default function ItemsManager() {
         });
       })
       .catch(() => {});
-  }, [selectedGroups]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRefs]);
 
   // Diagnostic snapshot for ErrorBoundary to aid debugging in production
   useEffect(() => {
@@ -644,7 +670,8 @@ export default function ItemsManager() {
   }, [grouped, searchGrouped, activeGroups, allItems, advances]);
 
   // Select / deselect
-  const selectRef = (ref, multi = false) => {
+  const selectRef = (ref, multi = false, group = null) => {
+    if (group) setSelectionCache(prev => ({ ...prev, [group.ref]: group }));
     setSelectedRefs(prev => {
       if (multi) {
         const next = new Set(prev);
@@ -655,6 +682,19 @@ export default function ItemsManager() {
       return new Set([ref]);
     });
     setDetailOpen(true);
+  };
+
+  // Toggle a ref in/out of the selection set WITHOUT opening the detail pane.
+  // Lets users accumulate orders across searches (search -> + -> search -> +).
+  const toggleSelectRef = (group) => {
+    const ref = group?.ref;
+    if (!ref) return;
+    setSelectionCache(prev => ({ ...prev, [ref]: group }));
+    setSelectedRefs(prev => {
+      const next = new Set(prev);
+      next.has(ref) ? next.delete(ref) : next.add(ref);
+      return next;
+    });
   };
 
   // ─── Edit handlers ────────────────────────────────────────
@@ -981,6 +1021,15 @@ return (
             {selectedRefs.size > 0 && (
               <div className="flex items-center gap-2">
                 <Button
+                  variant="default"
+                  size="sm"
+                  onClick={() => setSettlementOrders(selectedGroups.map(g => ({ ref: g.ref, name: g.name || "" })))}
+                  className="h-7 text-[10px] font-bold uppercase tracking-wider gap-1.5"
+                >
+                  <Wallet size={12} weight="bold" aria-hidden="true" />
+                  Settle {selectedRefs.size}
+                </Button>
+                <Button
                   variant="outline"
                   size="sm"
                   onClick={() => {
@@ -994,7 +1043,7 @@ return (
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => setSelectedRefs(new Set())}
+                  onClick={() => { setSelectedRefs(new Set()); setSelectionCache({}); }}
                   className="h-7 text-[10px] font-bold text-primary hover:bg-primary/5 px-2"
                 >
                   {selectedRefs.size} selected · clear
@@ -1081,6 +1130,7 @@ return (
                   showDate,
                   isSelected: selectedRefs.has(group.ref),
                   selectRef,
+                  onToggleSelect: toggleSelectRef,
                   setTailoringGroup,
                   setAddonGroup,
                   setShowFormatDialog,
