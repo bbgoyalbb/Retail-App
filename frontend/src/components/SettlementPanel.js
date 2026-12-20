@@ -188,18 +188,49 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
     if (targets.length === 0) return;
     const pool = parseFloat(freshPay) || 0;
     if (pool <= 0) return;
-    const weights = targets.map(o => ({ ref: o.ref, w: orderOutstanding(o.ref) }));
-    const grand = weights.reduce((s, x) => s + x.w, 0);
-    if (grand <= 0) return;
-    const shares = {};
-    let running = 0;
-    weights.forEach((x, i) => {
-      shares[x.ref] = i === weights.length - 1 ? Math.round(pool - running) : Math.round(pool * (x.w / grand));
-      running += shares[x.ref];
+    // Each order's advance usage reduces the fresh money it needs:
+    // categoryPool = freshPay + Σ advanceUsed − Σ newAdvance, split pro-rata
+    // by outstanding; fresh_i = categoryShare_i + newAdvance_i − advanceUsed_i
+    const meta = targets.map(o => {
+      const d = settleDetails[o.ref];
+      return { ref: o.ref, w: orderOutstanding(o.ref), adv: d.advance_used || 0, newAdv: d.new_advance || 0 };
     });
+    const grand = meta.reduce((s, x) => s + x.w, 0);
+    if (grand <= 0) return;
+    const advTotal = meta.reduce((s, x) => s + x.adv, 0);
+    const newTotal = meta.reduce((s, x) => s + x.newAdv, 0);
+    const catPool = pool + advTotal - newTotal;
+
+    const catShares = {};
+    let running = 0;
+    meta.forEach((x, i) => {
+      catShares[x.ref] = i === meta.length - 1
+        ? Math.round(catPool - running)
+        : Math.round(catPool * (x.w / grand));
+      running += catShares[x.ref];
+    });
+
+    // fresh_i = catShare_i + newAdv_i − adv_i, clamped ≥ 0 and reconciled to pool
+    const fresh = meta.map(x => Math.max(0, Math.round((catShares[x.ref] + x.newAdv - x.adv) * 100) / 100));
+    for (let iter = 0; iter < 10; iter++) {
+      const sum = Math.round(fresh.reduce((s, v) => s + v, 0) * 100) / 100;
+      const diff = Math.round((pool - sum) * 100) / 100;
+      if (Math.abs(diff) < 0.005) break;
+      const posIdx = fresh.map((v, i) => v > 0 ? i : -1).filter(i => i >= 0);
+      if (posIdx.length === 0) break;
+      const wsum = posIdx.reduce((s, i) => s + meta[i].w, 0);
+      if (wsum <= 0) break;
+      let r = 0;
+      posIdx.forEach((idx, k) => {
+        const add = k === posIdx.length - 1 ? diff - r : Math.round((meta[idx].w / wsum) * diff * 100) / 100;
+        r = Math.round((r + add) * 100) / 100;
+        fresh[idx] = Math.max(0, Math.round((fresh[idx] + add) * 100) / 100);
+      });
+    }
+
     setEditAmounts(prev => {
       const next = { ...prev };
-      weights.forEach(x => { next[x.ref] = String(shares[x.ref]); });
+      meta.forEach((x, i) => { next[x.ref] = String(fresh[i]); });
       return next;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
