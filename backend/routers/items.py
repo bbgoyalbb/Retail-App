@@ -234,7 +234,7 @@ async def search_items(
         if payment_status == "Settled":
             filters.append({"fabric_pay_mode": {"$regex": "^Settled"}})
         elif payment_status == "Pending":
-            filters.append({"fabric_pay_mode": {"$not": {"$regex": "^Settled"}}, "fabric_amount": {"$gt": 0}})
+            filters.append({"fabric_pay_mode": {"$not": {"$regex": "^Settled"}}, "fabric_amount": {"$ne": 0}})
 
     if min_amount is not None or max_amount is not None:
         amt_q = {}

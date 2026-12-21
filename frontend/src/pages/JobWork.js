@@ -229,7 +229,7 @@ function StatusColumn({ title, items, color, onMove, moveLabel, onMoveBack, move
                       <Package size={10} aria-hidden="true" /> {item.barcode}
                     </Badge>
                   )}
-                  {item.price > 0 && (
+                  {item.price !== 0 && (
                     <Badge variant="outline" className="text-[9px] font-black gap-1 py-0.5 px-2">
                       ₹{fmt(item.price)} × {item.qty}
                     </Badge>

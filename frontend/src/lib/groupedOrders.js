@@ -32,3 +32,21 @@ export const buildGrouped = (items = [], advList = []) => {
   });
   return g;
 };
+
+// Marker-based settlement check — a category counts as settled when its amount
+// is zero or its pay_mode carries the "Settled" marker, regardless of the
+// remaining pending/received values (which may be positive, negative, or zero).
+export const isOrderSettled = (group) => {
+  if (!group || !Array.isArray(group.items) || group.items.length === 0) return true;
+
+  return group.items.every(item => {
+    if (!item) return true;
+    const checks = [
+      [item.fabric_amount,     item.fabric_pay_mode],
+      [item.tailoring_amount,  item.tailoring_pay_mode],
+      [item.embroidery_amount, item.embroidery_pay_mode],
+      [item.addon_amount,      item.addon_pay_mode],
+    ];
+    return checks.every(([amt, mode]) => !amt || Number(amt) === 0 || String(mode || "").startsWith("Settled"));
+  });
+};

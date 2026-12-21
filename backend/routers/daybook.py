@@ -177,12 +177,12 @@ async def get_daybook_pending_count(db: AsyncIOMotorDatabase = Depends(get_db), 
     count = 0
     for entry in entries:
         ts = entry.get("tally_status", {})
-        # Check each category - if amount > 0 and not tallied, entry is pending
-        if (entry.get("fabric", 0) > 0 and not ts.get("fabric")) or \
-           (entry.get("tailoring", 0) > 0 and not ts.get("tailoring")) or \
-           (entry.get("embroidery", 0) > 0 and not ts.get("embroidery")) or \
-           (entry.get("addon", 0) > 0 and not ts.get("addon")) or \
-           (entry.get("advance", 0) > 0 and not ts.get("advance")):
+        # Check each category - if amount != 0 and not tallied, entry is pending
+        if (entry.get("fabric", 0) != 0 and not ts.get("fabric")) or \
+           (entry.get("tailoring", 0) != 0 and not ts.get("tailoring")) or \
+           (entry.get("embroidery", 0) != 0 and not ts.get("embroidery")) or \
+           (entry.get("addon", 0) != 0 and not ts.get("addon")) or \
+           (entry.get("advance", 0) != 0 and not ts.get("advance")):
             count += 1
     
     return {"count": count}

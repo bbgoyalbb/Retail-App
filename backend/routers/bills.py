@@ -36,10 +36,10 @@ async def get_dashboard(db: AsyncIOMotorDatabase = Depends(get_db), current_user
     # Single $facet aggregation covers all pending sums, status counts, revenue, trend — 1 DB round trip
     _nc = {"$ne": True}  # not cancelled
     facet_pipeline = [{"$match": {"cancelled": _nc}}, {"$facet": {
-        "fab_pending":  [{"$match": {"fabric_amount":     {"$gt": 0}, "fabric_pay_mode":     _ns}}, {"$group": {"_id": None, "t": {"$sum": "$fabric_pending"}}}],
-        "tail_pending": [{"$match": {"tailoring_amount":  {"$gt": 0}, "tailoring_pay_mode":  _ns}}, {"$group": {"_id": None, "t": {"$sum": "$tailoring_pending"}}}],
-        "emb_pending":  [{"$match": {"embroidery_amount": {"$gt": 0}, "embroidery_pay_mode": _ns}}, {"$group": {"_id": None, "t": {"$sum": "$embroidery_pending"}}}],
-        "addon_pending":[{"$match": {"addon_amount":      {"$gt": 0}, "addon_pay_mode":      _ns}}, {"$group": {"_id": None, "t": {"$sum": "$addon_pending"}}}],
+        "fab_pending":  [{"$match": {"fabric_amount":     {"$ne": 0}, "fabric_pay_mode":     _ns}}, {"$group": {"_id": None, "t": {"$sum": "$fabric_pending"}}}],
+        "tail_pending": [{"$match": {"tailoring_amount":  {"$ne": 0}, "tailoring_pay_mode":  _ns}}, {"$group": {"_id": None, "t": {"$sum": "$tailoring_pending"}}}],
+        "emb_pending":  [{"$match": {"embroidery_amount": {"$ne": 0}, "embroidery_pay_mode": _ns}}, {"$group": {"_id": None, "t": {"$sum": "$embroidery_pending"}}}],
+        "addon_pending":[{"$match": {"addon_amount":      {"$ne": 0}, "addon_pay_mode":      _ns}}, {"$group": {"_id": None, "t": {"$sum": "$addon_pending"}}}],
         "revenue":      [{"$group": {"_id": None, "t": {"$sum": {"$add": ["$fabric_received", "$tailoring_received", "$embroidery_received", "$addon_received"]}}}}],
         "tail_pend_ct": [{"$match": {"tailoring_status": {"$in": tailoring_status_values("Pending")}}},     {"$count": "n"}],
         "tail_stit_ct": [{"$match": {"tailoring_status": {"$in": tailoring_status_values("Stitched")}}},    {"$count": "n"}],
@@ -127,10 +127,10 @@ async def get_customers(db: AsyncIOMotorDatabase = Depends(get_db), pending_only
         _ns = {"$not": {"$regex": "^Settled"}}
         pipeline = [
             {"$match": {"cancelled": _nc, "$or": [
-                {"fabric_amount": {"$gt": 0}, "fabric_pay_mode": _ns},
-                {"tailoring_amount": {"$gt": 0}, "tailoring_pay_mode": _ns},
-                {"embroidery_amount": {"$gt": 0}, "embroidery_pay_mode": _ns},
-                {"addon_amount": {"$gt": 0}, "addon_pay_mode": _ns},
+                {"fabric_amount": {"$ne": 0}, "fabric_pay_mode": _ns},
+                {"tailoring_amount": {"$ne": 0}, "tailoring_pay_mode": _ns},
+                {"embroidery_amount": {"$ne": 0}, "embroidery_pay_mode": _ns},
+                {"addon_amount": {"$ne": 0}, "addon_pay_mode": _ns},
             ]}},
             {"$group": {"_id": "$name"}},
         ]
@@ -248,10 +248,10 @@ async def get_refs(db: AsyncIOMotorDatabase = Depends(get_db), name: Optional[st
     if pending_only:
         _ns = {"$not": {"$regex": "^Settled"}}
         query["$or"] = [
-            {"fabric_amount": {"$gt": 0}, "fabric_pay_mode": _ns},
-            {"tailoring_amount": {"$gt": 0}, "tailoring_pay_mode": _ns},
-            {"embroidery_amount": {"$gt": 0}, "embroidery_pay_mode": _ns},
-            {"addon_amount": {"$gt": 0}, "addon_pay_mode": _ns},
+            {"fabric_amount": {"$ne": 0}, "fabric_pay_mode": _ns},
+            {"tailoring_amount": {"$ne": 0}, "tailoring_pay_mode": _ns},
+            {"embroidery_amount": {"$ne": 0}, "embroidery_pay_mode": _ns},
+            {"addon_amount": {"$ne": 0}, "addon_pay_mode": _ns},
         ]
     pipeline = [
         {"$match": query},
@@ -408,8 +408,8 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
         item_addons = item.addons or []
         item_addon_amount   = round_money(sum(float(a.get("price", 0)) for a in item_addons))
         item_addon_desc     = ", ".join(a.get("name", "") for a in item_addons) if item_addons else "N/A"
-        item_addon_pay_mode = "Pending" if item_addon_amount > 0 else "N/A"  # payment mode, not a status constant
-        item_addon_pending  = item_addon_amount if item_addon_amount > 0 else 0
+        item_addon_pay_mode = "Pending" if item_addon_amount != 0 else "N/A"  # payment mode, not a status constant
+        item_addon_pending  = item_addon_amount if item_addon_amount != 0 else 0
 
         # is_settled=True with amount_paid=0 must NOT mark fabric as Settled —
         # doing so hides the bill from the Settlements page permanently.
@@ -478,8 +478,8 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
                 "fabric_pay_date": req.payment_date,
                 "fabric_pending": item_discount,
                 "fabric_received": item_paid,
-                "addon_pay_mode": f"Settled - {modes_str}" if item_addon_amount > 0 else "N/A",
-                "addon_pay_date": req.payment_date if item_addon_amount > 0 else "N/A",
+                "addon_pay_mode": f"Settled - {modes_str}" if item_addon_amount != 0 else "N/A",
+                "addon_pay_date": req.payment_date if item_addon_amount != 0 else "N/A",
                 "addon_received": item_addon_amount,
                 "addon_pending": 0,
             }

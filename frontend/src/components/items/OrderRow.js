@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { fmt } from "@/lib/fmt";
+import { isOrderSettled } from "@/lib/groupedOrders";
 
 /**
  * OrderRow - Single order display in grouped list view
@@ -19,7 +20,7 @@ import { fmt } from "@/lib/fmt";
  *   onToggleExpand: () => void
  */
 export default function OrderRow({ group, selected, onSelect, onEdit, onDelete, onInvoice, onSettle, expanded, onToggleExpand }) {
-  const isSettled = group.totals.pending <= 0;
+  const isSettled = isOrderSettled(group);
   
   return (
     <div

@@ -59,8 +59,9 @@ def determine_payment_status(pending_amount: float, received_amount: float) -> s
     original_pending = pending_amount
     pending_amount = round_money(pending_amount)
     received_amount = round_money(received_amount)
-    # Any amount received marks as Settled (per project rules)
-    if received_amount >= PENNY_TOLERANCE:
+    # Any nonzero amount received marks as Settled (per project rules) —
+    # negative received is a refund/payout and still counts as settled
+    if received_amount != 0:
         return "Settled"
     # No received, any pending (positive or negative, including tiny amounts) = Pending
     if pending_amount != 0 or original_pending != 0:
@@ -207,7 +208,7 @@ def normalize_payment_field(
 
     status = determine_payment_status(pending, received)
     mode = original_mode
-    if original_mode != "N/A" or total > 0 or received > 0 or pending > 0:
+    if original_mode != "N/A" or total != 0 or received != 0 or pending != 0:
         mode = status if status != "N/A" else "N/A"
         if status == "Settled":
             mode_suffix = ""

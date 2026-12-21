@@ -25,7 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { buildGrouped } from "@/lib/groupedOrders";
+import { buildGrouped, isOrderSettled } from "@/lib/groupedOrders";
 
 // Virtual list row component
 const Row = ({ index, style, data }) => {
@@ -130,7 +130,7 @@ const Row = ({ index, style, data }) => {
             <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:bg-primary/10" onClick={() => { savedScrollPos.current = listRef.current?.state?.scrollOffset || 0; setAddonGroup(group); }} aria-label="Open add-ons"><Tag size={14} weight="bold" aria-hidden="true"/></Button>
             <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:bg-muted/50" onClick={() => setShowFormatDialog(safeGroup.ref)} aria-label="View invoice"><Printer size={14} weight="bold" aria-hidden="true"/></Button>
             {onSettle && (
-              <Button variant="ghost" size="icon" className="h-8 w-8 text-success hover:bg-success/10" onClick={onSettle} aria-label={safeGroup.totals.pending > 0 ? "Settle payment" : "Edit settlement"} title={safeGroup.totals.pending > 0 ? "Settle payment" : "Edit settlement"}><Wallet size={14} weight="bold" aria-hidden="true"/></Button>
+              <Button variant="ghost" size="icon" className="h-8 w-8 text-success hover:bg-success/10" onClick={onSettle} aria-label={safeGroup.totals.pending !== 0 ? "Settle payment" : "Edit settlement"} title={safeGroup.totals.pending !== 0 ? "Settle payment" : "Edit settlement"}><Wallet size={14} weight="bold" aria-hidden="true"/></Button>
             )}
           </div>
         </div>
@@ -268,23 +268,7 @@ const computeFabric = (price, qty, disc) =>
   Math.round((price - price * (disc || 0) / 100) * qty * 100) / 100;
 const computePending = (total, received) => Math.round((total - (received || 0)) * 100) / 100;
 
-// ─── Pure helpers (module-level — stable references, no React deps) ───────────
-const isOrderSettled = (group) => {
-  if (!group || !Array.isArray(group.items) || group.items.length === 0) return true;
-
-  return group.items.every(item => {
-    if (!item) return true;
-    const checks = [
-      [item.fabric_amount,     item.fabric_pay_mode],
-      [item.tailoring_amount,  item.tailoring_pay_mode],
-      [item.embroidery_amount, item.embroidery_pay_mode],
-      [item.addon_amount,      item.addon_pay_mode],
-    ];
-    return checks.every(([amt, mode]) => !amt || Number(amt) === 0 || String(mode || "").startsWith("Settled"));
-  });
-};
-
-// buildGrouped lives in @/lib/groupedOrders (shared with Daybook order pane)
+// isOrderSettled + buildGrouped live in @/lib/groupedOrders (shared with Daybook order pane)
 
 // ─── Main page ────────────────────────────────────────────────
 export default function ItemsManager() {
@@ -594,7 +578,7 @@ export default function ItemsManager() {
     const filtered = isSearchMode ? source.filter(Boolean) : source.filter(g => {
       if (!g || !g.ref) return false;
       if (settleTab === "unsettled") return !settledMap[g.ref];
-      if (settleTab === "settled")   return settledMap[g.ref] && g.totals.total > 0;
+      if (settleTab === "settled")   return settledMap[g.ref] && g.items.length > 0;
       if (settleTab === "awaiting")  return Array.isArray(g.items) && g.items.some(i => i?.tailoring_status === "Awaiting Order");
       return true;
     });

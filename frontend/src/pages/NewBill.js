@@ -360,7 +360,7 @@ export default function NewBill() {
       toast({ title: "Validation Error", description: "Please enter customer name and at least one item", variant: "destructive" });
       return;
     }
-    if (parseFloat(amountPaid) > 0 && selectedModes.length === 0) {
+    if (parseFloat(amountPaid) !== 0 && selectedModes.length === 0) {
       toast({ title: "Validation Error", description: "Please select a payment mode when entering an amount paid", variant: "destructive" });
       return;
     }
@@ -411,7 +411,7 @@ export default function NewBill() {
 
           if (i.addon?.enabled && (i.addon.items || []).length > 0) {
             payload.addons = i.addon.items
-              .filter(a => (parseFloat(a.amount) || 0) > 0)
+              .filter(a => (parseFloat(a.amount) || 0) !== 0)
               .map(a => ({
                 name: a.name || "Add-on",
                 price: parseFloat(a.amount) || 0,

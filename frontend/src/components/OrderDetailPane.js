@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import GroupDialog from "./GroupDialog";
 import { invalidate } from "@/lib/dataEvents";
+import { isOrderSettled } from "@/lib/groupedOrders";
 
 export const SectionAccordion = ({ icon: Icon, label, amount, children, onEdit, defaultOpen = false }) => {
   const [open, setOpen] = useState(defaultOpen);
@@ -27,7 +28,7 @@ export const SectionAccordion = ({ icon: Icon, label, amount, children, onEdit, 
           <Icon size={16} weight="duotone" aria-hidden="true" />
         </div>
         <span className="text-xs font-bold text-foreground flex-1 uppercase tracking-widest">{label}</span>
-        {amount > 0 && (
+        {amount !== 0 && (
           <Badge variant="secondary" className="font-mono font-bold px-2 py-0.5">
             ₹{fmt(amount)}
           </Badge>
@@ -79,7 +80,7 @@ function ArticleWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDel
         };
         const refAdvances = advances.filter(a => a.ref === safeGroup.ref);
         const totalAdvance = refAdvances.reduce((s, a) => s + (a.amount || 0), 0);
-        const isSettled = safeGroup.totals.total > 0 && (safeGroup.totals.pending - totalAdvance) <= 0;
+        const isSettled = isOrderSettled(safeGroup) || (safeGroup.totals.total > 0 && (safeGroup.totals.pending - totalAdvance) <= 0);
 
         return (
           <div key={safeGroup.ref} className="space-y-4">
@@ -102,7 +103,7 @@ function ArticleWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDel
                   (!String(item.embroidery_pay_mode||"").startsWith("Settled") ? (item.embroidery_pending||0) : 0) +
                   (!String(item.addon_pay_mode||"").startsWith("Settled") ? (item.addon_pending||0) : 0);
                 
-                if (itemTotal === 0 && !item.cancelled) return null;
+                if (itemTotal === 0 && !item.cancelled && !item.barcode) return null;
 
                 return (
                   <Card key={item.id} className={cn(
@@ -154,10 +155,10 @@ function ArticleWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDel
 
                     <div className="px-4 py-3.5 space-y-2.5 bg-background border-t border-border/40">
                       {[
-                        { show: item.fabric_amount > 0, icon: Package, label: "Fabric", details: `₹${fmt(item.price)}×${item.qty}m${item.discount>0?` -${item.discount}%`:""}`, value: item.fabric_amount, color: "bg-primary" },
-                        { show: item.tailoring_amount > 0, icon: Scissors, label: "Tailoring", details: item.tailoring_status !== "N/A" ? item.tailoring_status : "", value: item.tailoring_amount, color: "bg-info" },
-                        { show: item.embroidery_amount > 0, icon: Info, label: "Embroidery", details: item.karigar !== "N/A" ? item.karigar : "", value: item.embroidery_amount, color: "bg-success" },
-                        { show: item.addon_amount > 0, icon: Tag, label: "Add-on", details: item.addon_desc !== "N/A" ? item.addon_desc : "", value: item.addon_amount, color: "bg-warning" },
+                        { show: (item.fabric_amount || 0) !== 0, icon: Package, label: "Fabric", details: `₹${fmt(item.price)}×${item.qty}m${item.discount>0?` -${item.discount}%`:""}`, value: item.fabric_amount, color: "bg-primary" },
+                        { show: (item.tailoring_amount || 0) !== 0, icon: Scissors, label: "Tailoring", details: item.tailoring_status !== "N/A" ? item.tailoring_status : "", value: item.tailoring_amount, color: "bg-info" },
+                        { show: (item.embroidery_amount || 0) !== 0, icon: Info, label: "Embroidery", details: item.karigar !== "N/A" ? item.karigar : "", value: item.embroidery_amount, color: "bg-success" },
+                        { show: (item.addon_amount || 0) !== 0, icon: Tag, label: "Add-on", details: item.addon_desc !== "N/A" ? item.addon_desc : "", value: item.addon_amount, color: "bg-warning" },
                       ].map((sec, idx) => sec.show && (
                         <div key={idx} className="flex justify-between items-center text-[11px]">
                           <div className="flex items-center gap-2.5">
@@ -228,7 +229,7 @@ function ArticleWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDel
                   <span className="text-[10px] uppercase tracking-[0.2em] font-black text-muted-foreground">Received</span>
                   <span className="font-mono font-black text-success text-sm">₹{fmt(safeGroup.totals.received)}</span>
                 </div>
-                {totalAdvance > 0 && (
+                {totalAdvance !== 0 && (
                   <div className="flex justify-between items-center">
                     <span className="text-[10px] uppercase tracking-[0.2em] font-black text-muted-foreground">Advance</span>
                     <span className="font-mono font-black text-info text-sm">₹{fmt(totalAdvance)}</span>
@@ -278,7 +279,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
         };
         const refAdvances = advances.filter(a => a.ref === safeGroup.ref);
         const totalAdvance = refAdvances.reduce((s,a) => s + (a.amount || 0), 0);
-        const isSettled = safeGroup.totals.total > 0 && (safeGroup.totals.pending - totalAdvance) <= 0;
+        const isSettled = isOrderSettled(safeGroup) || (safeGroup.totals.total > 0 && (safeGroup.totals.pending - totalAdvance) <= 0);
 
         return (
           <div key={safeGroup.ref} className="space-y-4">
@@ -294,10 +295,10 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
 
             <div className="space-y-3">
               {/* Fabric */}
-              {safeGroup.totals.fabric > 0 && (
+              {safeGroup.items.some(i => (i.fabric_amount || 0) !== 0) && (
                 <SectionAccordion icon={Package} label="Fabric" amount={safeGroup.totals.fabric}
                   onEdit={onEdit ? () => onEdit("items", safeGroup.items, "order") : undefined}>
-                  {safeGroup.items.filter(i => i.fabric_amount > 0).map(item => (
+                  {safeGroup.items.filter(i => (i.fabric_amount || 0) !== 0).map(item => (
                     <div key={item.id} className="group/row py-2.5 border-b border-border/40 last:border-0">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
@@ -335,10 +336,10 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
               )}
 
               {/* Tailoring */}
-              {safeGroup.totals.tailoring > 0 && (
+              {safeGroup.items.some(i => (i.tailoring_amount || 0) !== 0) && (
                 <SectionAccordion icon={Scissors} label="Tailoring" amount={safeGroup.totals.tailoring}
                   onEdit={onEdit ? () => onEdit("tailoring", safeGroup.items, "order") : undefined}>
-                  {safeGroup.items.filter(i => i.tailoring_amount > 0).map(item => (
+                  {safeGroup.items.filter(i => (i.tailoring_amount || 0) !== 0).map(item => (
                     <div key={item.id} className="group/row py-2.5 border-b border-border/40 last:border-0 flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className={cn("text-xs font-mono font-bold tracking-tight text-primary", item.cancelled && "line-through opacity-50")}>{item.barcode}</p>
@@ -369,10 +370,10 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
               )}
 
               {/* Embroidery */}
-              {safeGroup.totals.embroidery > 0 && (
+              {safeGroup.items.some(i => (i.embroidery_amount || 0) !== 0) && (
                 <SectionAccordion icon={Info} label="Embroidery" amount={safeGroup.totals.embroidery}
                   onEdit={onEdit ? () => onEdit("embroidery", safeGroup.items, "order") : undefined}>
-                  {safeGroup.items.filter(i => i.embroidery_amount > 0).map(item => (
+                  {safeGroup.items.filter(i => (i.embroidery_amount || 0) !== 0).map(item => (
                     <div key={item.id} className="group/row py-2.5 border-b border-border/40 last:border-0 flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className={cn("text-xs font-mono font-bold tracking-tight text-primary", item.cancelled && "line-through opacity-50")}>{item.barcode}</p>
@@ -402,10 +403,10 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
               )}
 
               {/* Add-on */}
-              {safeGroup.totals.addon > 0 && (
+              {safeGroup.items.some(i => (i.addon_amount || 0) !== 0) && (
                 <SectionAccordion icon={Tag} label="Add-on" amount={safeGroup.totals.addon}
                   onEdit={onEdit ? () => onEdit("addon", safeGroup.items, "order") : undefined}>
-                  {safeGroup.items.filter(i => i.addon_amount > 0).map(item => (
+                  {safeGroup.items.filter(i => (i.addon_amount || 0) !== 0).map(item => (
                     <div key={item.id} className="group/row py-2.5 border-b border-border/40 last:border-0 flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className={cn("text-xs font-mono font-bold tracking-tight text-primary", item.cancelled && "line-through opacity-50")}>{item.barcode}</p>
@@ -459,7 +460,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
                     <span className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground">Received</span>
                     <span className="font-mono font-black text-xs text-success">₹{fmt(safeGroup.totals.received)}</span>
                   </div>
-                  {totalAdvance > 0 && (
+                  {totalAdvance !== 0 && (
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground">Advance</span>
                       <span className="font-mono font-black text-xs text-info">₹{fmt(totalAdvance)}</span>
@@ -498,7 +499,7 @@ export default function OrderDetailPane({ selectedGroups = [], advances = [], on
   // True when every selected order is fully settled — pay button becomes an edit action
   const allSettled = selectedGroups.length > 0 && selectedGroups.every(g => {
     const adv = (Array.isArray(advances) ? advances : []).filter(a => a.ref === g.ref).reduce((s, a) => s + (a.amount || 0), 0);
-    return (g.totals?.total || 0) > 0 && ((g.totals?.pending || 0) - adv) <= 0;
+    return isOrderSettled(g) || ((g.totals?.total || 0) > 0 && ((g.totals?.pending || 0) - adv) <= 0);
   });
 
   const handleCreateGroup = () => {

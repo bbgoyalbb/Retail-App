@@ -26,10 +26,10 @@ async def get_settlement_balances(db: AsyncIOMotorDatabase = Depends(get_db), na
     _ns = {"$not": {"$regex": "^Settled"}}
     _nc = {"$ne": True}
     facet_pipeline = [{"$match": {"ref": ref, "cancelled": _nc}}, {"$facet": {
-        "fab":  [{"$match": {"fabric_amount":     {"$gt": 0}, "fabric_pay_mode":     _ns}}, {"$group": {"_id": None, "t": {"$sum": "$fabric_pending"}}}],
-        "tail": [{"$match": {"tailoring_amount":  {"$gt": 0}, "tailoring_pay_mode":  _ns}}, {"$group": {"_id": None, "t": {"$sum": "$tailoring_pending"}}}],
-        "emb":  [{"$match": {"embroidery_amount": {"$gt": 0}, "embroidery_pay_mode": _ns}}, {"$group": {"_id": None, "t": {"$sum": "$embroidery_pending"}}}],
-        "addon":[{"$match": {"addon_amount":      {"$gt": 0}, "addon_pay_mode":      _ns}}, {"$group": {"_id": None, "t": {"$sum": "$addon_pending"}}}],
+        "fab":  [{"$match": {"fabric_amount":     {"$ne": 0}, "fabric_pay_mode":     _ns}}, {"$group": {"_id": None, "t": {"$sum": "$fabric_pending"}}}],
+        "tail": [{"$match": {"tailoring_amount":  {"$ne": 0}, "tailoring_pay_mode":  _ns}}, {"$group": {"_id": None, "t": {"$sum": "$tailoring_pending"}}}],
+        "emb":  [{"$match": {"embroidery_amount": {"$ne": 0}, "embroidery_pay_mode": _ns}}, {"$group": {"_id": None, "t": {"$sum": "$embroidery_pending"}}}],
+        "addon":[{"$match": {"addon_amount":      {"$ne": 0}, "addon_pay_mode":      _ns}}, {"$group": {"_id": None, "t": {"$sum": "$addon_pending"}}}],
     }}]
     pipeline_adv = [{"$match": {"ref": ref}}, {"$group": {"_id": None, "total": {"$sum": "$amount"}}}]
 
@@ -55,7 +55,7 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
     )
     fresh_payment = round_money(req.fresh_payment)
 
-    if total_allocated <= 0:
+    if total_allocated == 0:
         raise HTTPException(status_code=400, detail="Please allocate at least some amount")
 
     current_balances = await get_settlement_balances(db=db, ref=req.ref, current_user=current_user)
@@ -72,9 +72,12 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
     # Fix: Remove payment shortfall check when use_advance is true
     # The frontend distributes fresh payment and advance proportionally, so some orders may get 0 fresh payment
     # but should still be settled using their allocated advance
-    if not req.use_advance and fresh_payment < total_allocated - 0.01:
+    if not req.use_advance and total_allocated > 0 and fresh_payment < total_allocated - 0.01:
         raise HTTPException(status_code=400,
             detail=f"Payment shortfall: allocated ₹{total_allocated:.2f} but only ₹{fresh_payment:.2f} available")
+    if not req.use_advance and total_allocated < 0 and fresh_payment > total_allocated + 0.01:
+        raise HTTPException(status_code=400,
+            detail=f"Payout shortfall: allocated ₹{total_allocated:.2f} but only ₹{fresh_payment:.2f} payout recorded")
 
     # Over-payment is allowed: excess is distributed pro-rata and pending goes negative.
     # Pool-match is validated on the frontend as a warning, not a hard block here.
@@ -86,6 +89,49 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
 
     def collect_pro_rata(pay_mode_field, pay_date_field, received_field, pending_field, total_to_pay):
         amount_field = pending_field.replace("_pending", "_amount")
+
+        def apply_share(item, share):
+            existing_received = round_money(item.get(received_field, 0))
+            new_received = round_money(existing_received + share)
+            new_balance = round_money(round_money(item.get(pending_field, 0)) - share)
+            update = {
+                pay_date_field: req.payment_date,
+                received_field: new_received,
+                pending_field: new_balance,
+                pay_mode_field: f"Settled - {modes_str}",
+            }
+            shared_bulk_ops.append(UpdateOne({"id": item["id"]}, {"$set": update}))
+
+        if total_to_pay < 0:
+            # Credit settlement (refund/adjustment): distribute the payout across
+            # every unsettled item with a non-zero pending of either sign, weighted
+            # by pending so a full settlement zeroes each balance exactly.
+            eligible = [i for i in all_items
+                        if round_money(i.get(pending_field, 0)) != 0
+                        and not str(i.get(pay_mode_field, "")).startswith("Settled")]
+            if not eligible:
+                return
+            total_weight = sum(round_money(i.get(pending_field, 0)) for i in eligible)
+            if round_money(total_weight) == round_money(total_to_pay):
+                # Full credit settlement — each share equals the item's pending, zeroing it exactly
+                shares = [round_money(i.get(pending_field, 0)) for i in eligible]
+            elif total_weight == 0:
+                shares = [round_money(total_to_pay / len(eligible))] * len(eligible)
+            else:
+                shares = []
+                running_paid = 0
+                for idx, item in enumerate(eligible):
+                    weight = round_money(item.get(pending_field, 0))
+                    if idx == len(eligible) - 1:
+                        shares.append(round_money(total_to_pay - running_paid))
+                    else:
+                        share = round_money((weight / total_weight) * total_to_pay)
+                        running_paid += share
+                        shares.append(share)
+            for item, share in zip(eligible, shares):
+                apply_share(item, share)
+            return
+
         # Fix: Include items with pending amount > 0 even if amount_field is 0 (for fabric-only items)
         eligible = [i for i in all_items if (round_money(i.get(amount_field, 0)) > 0 or round_money(i.get(pending_field, 0)) > 0) and not str(i.get(pay_mode_field, "")).startswith("Settled")]
         if not eligible:
@@ -96,31 +142,21 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
 
         for idx, item in enumerate(eligible):
             weight = round_money(item.get(amount_field, 0))
-            bal = round_money(item.get(pending_field, 0))
             if idx == len(eligible) - 1:
                 share = round_money(total_to_pay - running_paid)
             else:
                 share = round_money((weight / total_weight) * total_to_pay) if total_weight > 0 else 0
                 running_paid += share
 
-            existing_received = round_money(item.get(received_field, 0))
-            new_received = round_money(existing_received + share)
-            new_balance = round_money(bal - share)
-            update = {
-                pay_date_field: req.payment_date,
-                received_field: new_received,
-                pending_field: new_balance,
-                pay_mode_field: f"Settled - {modes_str}",
-            }
-            shared_bulk_ops.append(UpdateOne({"id": item["id"]}, {"$set": update}))
+            apply_share(item, share)
 
-    if req.allot_fabric > 0:
+    if req.allot_fabric != 0:
         collect_pro_rata("fabric_pay_mode", "fabric_pay_date", "fabric_received", "fabric_pending", req.allot_fabric)
-    if req.allot_tailoring > 0:
+    if req.allot_tailoring != 0:
         collect_pro_rata("tailoring_pay_mode", "tailoring_pay_date", "tailoring_received", "tailoring_pending", req.allot_tailoring)
-    if req.allot_embroidery > 0:
+    if req.allot_embroidery != 0:
         collect_pro_rata("embroidery_pay_mode", "embroidery_pay_date", "embroidery_received", "embroidery_pending", req.allot_embroidery)
-    if req.allot_addon > 0:
+    if req.allot_addon != 0:
         collect_pro_rata("addon_pay_mode", "addon_pay_date", "addon_received", "addon_pending", req.allot_addon)
 
     if shared_bulk_ops:
@@ -179,7 +215,7 @@ def _settled_items_for_cat(items, cat):
     _, amt_f, _, pend_f, mode_f, _ = cat
     return [i for i in items
             if str(i.get(mode_f, "")).startswith("Settled")
-            and (round_money(i.get(amt_f, 0)) > 0 or round_money(i.get(pend_f, 0)) > 0)]
+            and (round_money(i.get(amt_f, 0)) != 0 or round_money(i.get(pend_f, 0)) != 0)]
 
 def _mode_counter(items, mode_f):
     counts = {}
@@ -323,10 +359,13 @@ async def edit_settlement(req: SettlementEditRequest, db: AsyncIOMotorDatabase =
         if abs(delta) < 0.005 and req.payment_date == _date_counter(eligible, date_f) and _mode_counter(eligible, mode_f) == f"Settled - {modes_str}":
             continue
 
-        total_weight = sum(round_money(i.get(amt_f, 0)) for i in eligible)
+        # Weight by absolute amount — settled categories can now contain
+        # negative-amount items (returns), which would otherwise zero out
+        # or invert the pro-rata distribution.
+        total_weight = sum(abs(round_money(i.get(amt_f, 0))) for i in eligible)
         running_item = 0.0
         for idx, item in enumerate(eligible):
-            weight = round_money(item.get(amt_f, 0))
+            weight = abs(round_money(item.get(amt_f, 0)))
             if idx == len(eligible) - 1:
                 share = round_money(delta - running_item)
             elif total_weight > 0:

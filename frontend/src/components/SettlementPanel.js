@@ -122,7 +122,8 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
     { fabric: 0, tailoring: 0, embroidery: 0, addon: 0, advance: 0 }
   ), [refBalances]);
   const totalPending = aggBalances.fabric + aggBalances.tailoring + aggBalances.embroidery + aggBalances.addon;
-  const totalPool    = (parseFloat(freshPay) || 0) + (useAdvance ? aggBalances.advance : 0);
+  const freshNumTop = parseFloat(freshPay) || 0;
+  const totalPool    = freshNumTop < 0 ? freshNumTop : freshNumTop + (useAdvance ? aggBalances.advance : 0);
   const totalAlloc   = useMemo(() => Object.values(allotments || {}).reduce((sum, a) =>
     sum + (parseFloat(a.fabric) || 0) + (parseFloat(a.tailoring) || 0) +
           (parseFloat(a.embroidery) || 0) + (parseFloat(a.addon) || 0) + (parseFloat(a.advance) || 0), 0),
@@ -137,14 +138,15 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
   // ── Auto-distribute across all refs proportionally ──
   const autoDistribute = useCallback((pool) => {
     const p = pool !== undefined ? pool : totalPool;
-    if (p <= 0) return;
+    if (p === 0) return;
+    const sign = Math.sign(p);
     const sections = ["fabric", "tailoring", "embroidery", "addon"];
     const refTotals = orders.map(o => ({
       ref: o.ref,
       bal: sections.reduce((s, k) => s + (refBalances[o.ref]?.[k] || 0), 0),
-    })).filter(r => r.bal > 0);
+    })).filter(r => Math.sign(r.bal) === sign);
     const grandPending = refTotals.reduce((s, r) => s + r.bal, 0);
-    if (grandPending <= 0) return;
+    if (grandPending === 0) return;
 
     const newAllot = { ...allotments };
     let running = 0;
@@ -154,8 +156,9 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
         : Math.round(p * (r.bal / grandPending));
       running += refShare;
       const refBal = refBalances[r.ref] || {};
-      const refSections = sections.map(k => ({ k, v: refBal[k] || 0 })).filter(x => x.v > 0);
+      const refSections = sections.map(k => ({ k, v: refBal[k] || 0 })).filter(x => Math.sign(x.v) === sign);
       const refPend = refSections.reduce((s, x) => s + x.v, 0);
+      if (refPend === 0) return;
       let sRunning = 0;
       const newRef = { ...newAllot[r.ref] };
       refSections.forEach((x, si) => {
@@ -165,7 +168,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
         sRunning += share;
         newRef[x.k] = String(share);
       });
-      sections.filter(k => !(refBal[k] > 0)).forEach(k => { newRef[k] = ""; });
+      sections.filter(k => Math.sign(refBal[k] || 0) !== sign).forEach(k => { newRef[k] = ""; });
       newRef.advance = "";
       newAllot[r.ref] = newRef;
     });
@@ -181,7 +184,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
     // balances, freshPay belongs to the new settlements and edits stay manual.
     const hasPendingWork = orders.some(o => {
       const b = refBalances[o.ref] || {};
-      return (b.fabric || 0) + (b.tailoring || 0) + (b.embroidery || 0) + (b.addon || 0) > 0;
+      return [b.fabric, b.tailoring, b.embroidery, b.addon].some(v => (v || 0) !== 0);
     });
     if (hasPendingWork) return;
     const targets = orders.filter(o => settleDetails[o.ref]?.is_settled && editInclude[o.ref] !== false);
@@ -239,7 +242,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
   useEffect(() => {
     if (loading) return;
     const pool = availableSettlePool();
-    if (pool > 0) autoDistribute(pool);
+    if (pool !== 0) autoDistribute(pool);
     else setAllotments(prev => {
       const reset = {};
       Object.keys(prev).forEach(ref => {
@@ -293,55 +296,59 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
     return sum + amt;
   }, 0);
 
-  // Fresh payment + advance left for NEW settlements after edits reserve their share
-  const availableSettlePool = () =>
-    Math.max(0, (parseFloat(freshPay) || 0) - reservedEditFresh()) + (useAdvance ? aggBalances.advance : 0);
+  // Fresh payment + advance left for NEW settlements after edits reserve their share.
+  // A negative Amount Received is a payout (refund/credit settlement) — it flows
+  // through as a negative pool and cannot be combined with advance credit.
+  const availableSettlePool = () => {
+    const fresh = parseFloat(freshPay) || 0;
+    if (fresh < 0) return fresh;
+    return Math.max(0, fresh - reservedEditFresh()) + (useAdvance ? aggBalances.advance : 0);
+  };
 
   // ── Submit — all settlements in parallel ──
   const handleSubmit = async () => {
-    if (totalAlloc <= 0 && !orders.some(isEditActive)) { setMessage({ type: "error", text: "Allocate at least some amount" }); return; }
+    if (Math.abs(totalAlloc) < 0.005 && !orders.some(isEditActive)) { setMessage({ type: "error", text: "Allocate at least some amount" }); return; }
     if (selectedModes.length === 0) { setMessage({ type: "error", text: "Select at least one payment mode" }); return; }
 
     const freshPayTotal = parseFloat(freshPay) || 0;
-    // Fresh payment reserved by active settlement edits is unavailable to new settlements
-    const settleFreshPool = Math.max(0, freshPayTotal - reservedEditFresh());
+    // Fresh payment reserved by active settlement edits is unavailable to new settlements.
+    // A negative Amount Received is a payout — it passes through unclamped (advance can't fund it).
+    const settleFreshPool = freshPayTotal < 0 ? freshPayTotal : Math.max(0, freshPayTotal - reservedEditFresh());
     const orderedFresh = {};
     const orderedAdvance = {};
     const eligible = orders.filter(o => {
       const a = allotments[o.ref] || {};
-      return ["fabric","tailoring","embroidery","addon","advance"].some(k => parseFloat(a[k]) > 0);
+      return ["fabric","tailoring","embroidery","addon","advance"].some(k => (parseFloat(a[k]) || 0) !== 0);
     });
 
-    // Fix: Distribute fresh payment and advance proportionally based on order allocations
-    if (eligible.length > 0) {
-      const totalEligibleAlloc = eligible.reduce((sum, o) => {
-        const a = allotments[o.ref] || {};
-        return sum + ["fabric","tailoring","embroidery","addon","advance"].reduce(
-          (s, k) => s + (parseFloat(a[k]) || 0), 0
-        );
-      }, 0);
-
-      let runningFresh = 0;
-
-      eligible.forEach((o, idx) => {
-        const a = allotments[o.ref] || {};
-        const orderAlloc = ["fabric","tailoring","embroidery","addon","advance"].reduce(
-          (sum, k) => sum + (parseFloat(a[k]) || 0), 0
-        );
-        const freshShare = idx === eligible.length - 1
-          ? settleFreshPool - runningFresh
-          : Math.round((orderAlloc / totalEligibleAlloc) * settleFreshPool);
-        runningFresh += freshShare;
-        orderedFresh[o.ref] = freshShare;
-
-        // Advance adjustment must consume only this order's own advance
-        // balance — never a pro-rata share of other orders' advances.
-        const refAdvance = Math.max(0, refBalances[o.ref]?.advance || 0);
-        orderedAdvance[o.ref] = useAdvance ? Math.round(refAdvance * 100) / 100 : 0;
+    // Distribute fresh payment pro-rata within each sign group — a positive
+    // pool funds positive allocations, a negative pool (payout/refund) funds
+    // negative ones. Orders in the unfunded group get 0 and the backend
+    // validates the shortfall per order.
+    const allocOf = (o) => ["fabric","tailoring","embroidery","addon","advance"].reduce(
+      (s, k) => s + (parseFloat(allotments[o.ref]?.[k]) || 0), 0
+    );
+    const distributeFresh = (pool, group) => {
+      const total = group.reduce((s, o) => s + allocOf(o), 0);
+      if (group.length === 0 || total === 0) return;
+      let running = 0;
+      group.forEach((o, idx) => {
+        orderedFresh[o.ref] = idx === group.length - 1
+          ? pool - running
+          : Math.round((allocOf(o) / total) * pool);
+        running += orderedFresh[o.ref];
       });
-    } else {
-      eligible.forEach(o => { orderedFresh[o.ref] = 0; orderedAdvance[o.ref] = 0; });
-    }
+    };
+    const freshNum = parseFloat(freshPay) || 0;
+    if (settleFreshPool >= 0) distributeFresh(settleFreshPool, eligible.filter(o => allocOf(o) >= 0));
+    else distributeFresh(settleFreshPool, eligible.filter(o => allocOf(o) < 0));
+    eligible.forEach(o => { if (!(o.ref in orderedFresh)) orderedFresh[o.ref] = 0; });
+
+    eligible.forEach(o => {
+      // Advance credit can only fund positive settlements, never a payout
+      const refAdvance = Math.max(0, refBalances[o.ref]?.advance || 0);
+      orderedAdvance[o.ref] = (useAdvance && freshNum >= 0) ? Math.round(refAdvance * 100) / 100 : 0;
+    });
 
     setSaving(true);
     const track = (p) => p
@@ -358,7 +365,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
         payment_date: payDate,
         payment_modes: selectedModes,
         fresh_payment: freshForOrder,
-        use_advance: useAdvance,
+        use_advance: useAdvance && freshNum >= 0,
         advance_amount: advanceForOrder,
         allot_fabric:     parseFloat(a.fabric)    || 0,
         allot_tailoring:  parseFloat(a.tailoring) || 0,
@@ -497,7 +504,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
                           <span className="font-mono text-xs text-[var(--brand)] font-medium">{o.ref}</span>
                           <span className="text-xs text-[var(--text-secondary)] truncate flex-1">{o.name}</span>
                           <span className="font-mono text-xs text-[var(--warning)] flex-shrink-0">₹{fmt(refPend)}</span>
-                          {refAlloc > 0 && (
+                          {refAlloc !== 0 && (
                             <span className="font-mono text-xs text-[var(--success)] flex-shrink-0">→ ₹{fmt(refAlloc)}</span>
                           )}
                         </button>
@@ -558,7 +565,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
                               { key: "embroidery", label: "Embroidery" },
                               { key: "addon",      label: "Add-on" },
                               { key: "advance",    label: "New Advance", noBalance: true },
-                            ].filter(s => s.noBalance || (bal[s.key] || 0) > 0).map(s => (
+                            ].filter(s => s.noBalance || (bal[s.key] || 0) !== 0).map(s => (
                               <div key={s.key} className="flex items-center gap-2">
                                 <label className="w-20 text-[10px] uppercase tracking-[0.2em] font-semibold text-[var(--text-secondary)] flex-shrink-0">{s.label}</label>
                                 <input
@@ -566,7 +573,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
                                   onChange={e => setRefAllot(o.ref, s.key, e.target.value)}
                                   className="flex-1 h-10 px-2.5 py-2 text-sm border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--brand)] bg-[var(--surface)]"
                                 />
-                                {!s.noBalance && bal[s.key] > 0 && (
+                                {!s.noBalance && (bal[s.key] || 0) !== 0 && (
                                   <button
                                     onClick={() => setRefAllot(o.ref, s.key, String(bal[s.key]))}
                                     className="flex-shrink-0 text-[10px] px-2 py-1 text-[var(--brand)] border border-[var(--brand)]/40 rounded-sm hover:bg-[#C86B4D10] transition-colors whitespace-nowrap"
@@ -616,7 +623,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
             </button>
             <button
               onClick={handleSubmit}
-              disabled={saving || (totalAlloc <= 0 && !hasPendingEdits) || selectedModes.length === 0}
+              disabled={saving || (Math.abs(totalAlloc) < 0.005 && !hasPendingEdits) || selectedModes.length === 0}
               className="px-5 py-2 text-sm bg-[var(--brand)] text-white rounded-sm hover:bg-[var(--brand-hover)] disabled:opacity-50 flex items-center gap-2 transition-colors font-medium"
             >
               {saving

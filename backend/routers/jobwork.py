@@ -34,9 +34,10 @@ async def add_addons(req: AddOnRequest, db: AsyncIOMotorDatabase = Depends(get_d
     new_pending = 0.0 if not req.addons else round(new_total - existing_received, 2)
     new_mode = "N/A" if not req.addons else item.get("addon_pay_mode", "Pending")
     if req.addons:
-        if existing_received > 0 and not str(new_mode).startswith("Settled"):
+        already_settled = str(new_mode).startswith("Settled")
+        if existing_received > 0 and not already_settled:
             new_mode = f"Settled - {new_mode.split(' - ', 1)[1]}" if " - " in str(new_mode) else "Settled"
-        elif existing_received <= 0:
+        elif existing_received <= 0 and not already_settled:
             new_mode = "Pending"
 
     update_fields = {

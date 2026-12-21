@@ -19,10 +19,10 @@ async def get_order_numbers(db: AsyncIOMotorDatabase = Depends(get_db), pending_
         _ns = {"$not": {"$regex": "^Settled"}}
         pipeline = [
             {"$match": {"cancelled": _nc, "order_no": {"$nin": ["N/A", "", None]}, "$or": [
-                {"fabric_amount": {"$gt": 0}, "fabric_pay_mode": _ns},
-                {"tailoring_amount": {"$gt": 0}, "tailoring_pay_mode": _ns},
-                {"embroidery_amount": {"$gt": 0}, "embroidery_pay_mode": _ns},
-                {"addon_amount": {"$gt": 0}, "addon_pay_mode": _ns},
+                {"fabric_amount": {"$ne": 0}, "fabric_pay_mode": _ns},
+                {"tailoring_amount": {"$ne": 0}, "tailoring_pay_mode": _ns},
+                {"embroidery_amount": {"$ne": 0}, "embroidery_pay_mode": _ns},
+                {"addon_amount": {"$ne": 0}, "addon_pay_mode": _ns},
             ]}},
             {"$group": {"_id": "$order_no"}},
         ]

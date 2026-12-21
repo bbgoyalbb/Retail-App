@@ -16,7 +16,7 @@ export default function PaymentModeSelector({ paymentModes, selectedModes, toggl
           </button>
         ))}
       </div>
-      {selectedModes.length === 0 && totalAlloc > 0 && (
+      {selectedModes.length === 0 && totalAlloc !== 0 && (
         <p className="text-[10px] text-[var(--error)] mt-1.5" role="alert">Select at least one payment mode</p>
       )}
     </div>

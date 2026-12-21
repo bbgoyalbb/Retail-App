@@ -82,7 +82,6 @@ export default function ItemInputForm({
           placeholder="0.0"
           type="number"
           step="0.1"
-          min="0"
           inputMode="decimal"
           className="h-11 font-mono font-bold"
           onKeyDown={(e) => handleKeyDown(e, 'qty')}
@@ -100,7 +99,6 @@ export default function ItemInputForm({
           onChange={(e) => onChange('price', e.target.value)}
           placeholder="0"
           type="number"
-          min="0"
           inputMode="decimal"
           className="h-11 font-mono font-bold"
           onKeyDown={(e) => handleKeyDown(e, 'price')}

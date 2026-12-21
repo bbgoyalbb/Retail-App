@@ -17,7 +17,7 @@ export default function BalanceTiles({ aggBalances, totalPending, isMulti }) {
           { label: "Tailoring", value: aggBalances.tailoring,  color: "var(--info)" },
           { label: "Emb.",      value: aggBalances.embroidery, color: "var(--brand)" },
           { label: "Add-on",    value: aggBalances.addon,      color: "var(--text-secondary)" },
-        ].map(b => b.value > 0 ? (
+        ].map(b => b.value !== 0 ? (
           <div key={b.label} className="p-2 rounded-sm text-center bg-[var(--bg)] border border-[var(--border-subtle)]">
             <p className="text-[9px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">{b.label}</p>
             <p className="font-mono text-xs font-semibold mt-0.5" style={{ color: b.color }}>₹{fmt(b.value)}</p>

@@ -108,10 +108,10 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
 
   const isFullyTallied = (entry) => {
     const ts = entry.tally_status || {};
-    if ((entry.fabric || 0) > 0 && !ts.fabric) return false;
-    if ((entry.tailoring || 0) > 0 && !ts.tailoring) return false;
-    if ((entry.embroidery || 0) > 0 && !ts.embroidery) return false;
-    if ((entry.addon || 0) > 0 && !ts.addon) return false;
+    if ((entry.fabric || 0) !== 0 && !ts.fabric) return false;
+    if ((entry.tailoring || 0) !== 0 && !ts.tailoring) return false;
+    if ((entry.embroidery || 0) !== 0 && !ts.embroidery) return false;
+    if ((entry.addon || 0) !== 0 && !ts.addon) return false;
     if ((entry.advance || 0) !== 0 && !ts.advance) return false;
     return true;
   };
