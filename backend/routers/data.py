@@ -18,6 +18,7 @@ import auth as auth_module
 from auth import audit_log
 from .models import ADDON_ITEMS, ARTICLE_TYPES, ItemUpdateRequest, PAYMENT_MODES, TAILORING_RATES, DEFAULT_SETTINGS, merge_settings
 import io, json, shutil
+import asyncio
 from pathlib import Path
 from data_quality import generate_data_audit as dq_generate_data_audit, normalize_low_risk_data as dq_normalize_low_risk_data, repair_high_risk_data as dq_repair_high_risk_data
 ROOT_DIR = Path(__file__).parent.parent
@@ -41,6 +42,174 @@ def safe_date(v):
     return "N/A"
 
 router = APIRouter()
+
+def _parse_excel_import(contents):
+    """CPU-bound workbook parsing — run via asyncio.to_thread so large files
+    don't block the event loop."""
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
+
+    items = []
+    advances = []
+
+    if 'Item Details' in wb.sheetnames:
+        ws = wb['Item Details']
+        for row in ws.iter_rows(min_row=2, max_row=ws.max_row or None, values_only=True):
+            if not any(cell is not None for cell in row):
+                break
+            if not row[0]:
+                continue
+
+            item = {
+                "id": str(uuid.uuid4()),
+                "date": safe_date(row[0]),
+                "name": safe_str(row[1]),
+                "ref": safe_str(row[2]),
+                "barcode": safe_str(row[3]),
+                "price": safe_float(row[4]),
+                "qty": safe_float(row[5]),
+                "discount": safe_float(row[6]),
+                "fabric_amount": safe_float(row[7]),
+                "tailoring_status": safe_str(row[8]),
+                "article_type": safe_str(row[9]),
+                "order_no": safe_str(row[10]),
+                "delivery_date": safe_date(row[11]),
+                "tailoring_amount": safe_float(row[12]),
+                "embroidery_status": safe_str(row[13]),
+                "embroidery_amount": safe_float(row[14]),
+                "addon_desc": safe_str(row[15]),
+                "addon_amount": safe_float(row[16]),
+                "fabric_pay_mode": safe_str(row[17]),
+                "fabric_pay_date": safe_date(row[18]),
+                "fabric_pending": safe_float(row[19]),
+                "fabric_received": safe_float(row[20]),
+                "labour_amount": safe_float(row[21]),
+                "labour_paid": safe_str(row[22]),
+                "labour_pay_date": safe_date(row[23]),
+                "tailoring_pay_mode": safe_str(row[24]),
+                "tailoring_pay_date": safe_date(row[25]),
+                "tailoring_received": safe_float(row[26]),
+                "tailoring_pending": safe_float(row[27]),
+                "embroidery_pay_mode": safe_str(row[28]),
+                "embroidery_pay_date": safe_date(row[29]),
+                "embroidery_received": safe_float(row[30]),
+                "embroidery_pending": safe_float(row[31]),
+                "addon_pay_mode": safe_str(row[32]),
+                "addon_pay_date": safe_date(row[33]),
+                "addon_received": safe_float(row[34]),
+                "addon_pending": safe_float(row[35]),
+                "karigar": safe_str(row[36]) if len(row) > 36 else "N/A",
+                "emb_labour_amount": safe_float(row[37]) if len(row) > 37 else 0,
+                "emb_labour_paid": safe_str(row[38]) if len(row) > 38 else "N/A",
+                "emb_labour_date": safe_date(row[39]) if len(row) > 39 else "N/A",
+                "emb_labour_payment_mode": safe_str(row[40]) if len(row) > 40 else "N/A",
+                # Read tally columns if present in Excel, otherwise default to False
+                "tally_fabric": bool(row[41]) if len(row) > 41 and row[41] not in (None, "", "N/A") else False,
+                "tally_tailoring": bool(row[42]) if len(row) > 42 and row[42] not in (None, "", "N/A") else False,
+                "tally_embroidery": bool(row[43]) if len(row) > 43 and row[43] not in (None, "", "N/A") else False,
+                "tally_addon": bool(row[44]) if len(row) > 44 and row[44] not in (None, "", "N/A") else False,
+                # Read cancellation columns if present, otherwise default to not cancelled
+                "cancelled": bool(row[45]) if len(row) > 45 and row[45] not in (None, "", "N/A") else False,
+                "cancelled_at": safe_str(row[46]) if len(row) > 46 and row[46] not in (None, "", "N/A") else "",
+                "cancelled_ref": safe_str(row[47]) if len(row) > 47 and row[47] not in (None, "", "N/A") else "",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            items.append(item)
+
+    if 'Advances' in wb.sheetnames:
+        ws2 = wb['Advances']
+        for row in ws2.iter_rows(min_row=2, max_row=ws2.max_row or None, values_only=True):
+            if not any(cell is not None for cell in row):
+                break
+            if not row[0]:
+                continue
+            dt = row[0]
+            date_str = dt.strftime("%Y-%m-%d") if hasattr(dt, 'strftime') else str(dt)[:10]
+            adv = {
+                "id": str(uuid.uuid4()),
+                "date": date_str,
+                "name": str(row[1]).strip() if row[1] else "",
+                "ref": str(row[2]).strip() if row[2] else "",
+                "amount": float(row[3]) if row[3] else 0,
+                "mode": str(row[4]).strip() if row[4] else "",
+                # Read tally column if present in Excel, otherwise default to False
+                "tally": bool(row[5]) if len(row) > 5 and row[5] not in (None, "", "N/A") else False,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            advances.append(adv)
+
+    return items, advances
+
+def _build_excel_export(items, advances):
+    """CPU-bound workbook building — run via asyncio.to_thread."""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+
+    wb = openpyxl.Workbook()
+
+    # Items sheet
+    ws = wb.active
+    ws.title = "Item Details"
+    headers = [
+        "Date", "Name", "Ref.", "Items", "Price", "Qty", "Discount", "Fabric Amount",
+        "Tailoring?", "Article Type", "Order No.", "Delivery Date", "Tailoring Amount",
+        "Embroidery?", "Embroidery Amount", "Add-on", "Add-on Amount",
+        "Fabric Payment Mode", "Fabric Payment Date", "Fabric Pending Balance", "Fabric Payment Received",
+        "Labour Amount", "Labour Paid?", "Labour Payment Date",
+        "Tailoring Payment Mode", "Tailoring Payment Date", "Tailoring Payment Received", "Tailoring Pending Balance",
+        "Embroidery Payment Mode", "Embroidery Payment Date", "Embroidery Payment Received", "Embroidery Pending Balance",
+        "Add-On Payment Mode", "Add-On Payment Date", "Add-On Payment Received", "Add-On Pending Balance",
+        "Karigar?", "Emb Labour Amount", "Emb Labour Paid?", "Emb Labour Date", "Emb Labour Payment Mode",
+        "Tally Fabric", "Tally Tailoring", "Tally Embroidery", "Tally Addon",
+        "Cancelled", "Cancelled At", "Cancelled Ref",
+    ]
+
+    header_fill = PatternFill(start_color="C86B4D", end_color="C86B4D", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF", size=10)
+
+    for col, header in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col, value=header)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center")
+
+    fields = [
+        "date", "name", "ref", "barcode", "price", "qty", "discount", "fabric_amount",
+        "tailoring_status", "article_type", "order_no", "delivery_date", "tailoring_amount",
+        "embroidery_status", "embroidery_amount", "addon_desc", "addon_amount",
+        "fabric_pay_mode", "fabric_pay_date", "fabric_pending", "fabric_received",
+        "labour_amount", "labour_paid", "labour_pay_date",
+        "tailoring_pay_mode", "tailoring_pay_date", "tailoring_received", "tailoring_pending",
+        "embroidery_pay_mode", "embroidery_pay_date", "embroidery_received", "embroidery_pending",
+        "addon_pay_mode", "addon_pay_date", "addon_received", "addon_pending",
+        "karigar", "emb_labour_amount", "emb_labour_paid", "emb_labour_date", "emb_labour_payment_mode",
+        "tally_fabric", "tally_tailoring", "tally_embroidery", "tally_addon",
+        "cancelled", "cancelled_at", "cancelled_ref",
+    ]
+
+    for row_idx, item in enumerate(items, 2):
+        for col_idx, field in enumerate(fields, 1):
+            ws.cell(row=row_idx, column=col_idx, value=item.get(field, ""))
+
+    # Advances sheet
+    ws2 = wb.create_sheet("Advances")
+    adv_headers = ["Advance Payment Date", "Name", "Ref", "Advance Payment Amount", "Advance Payment Mode"]
+    for col, header in enumerate(adv_headers, 1):
+        cell = ws2.cell(row=1, column=col, value=header)
+        cell.fill = header_fill
+        cell.font = header_font
+
+    for row_idx, adv in enumerate(advances, 2):
+        ws2.cell(row=row_idx, column=1, value=adv.get("date", ""))
+        ws2.cell(row=row_idx, column=2, value=adv.get("name", ""))
+        ws2.cell(row=row_idx, column=3, value=adv.get("ref", ""))
+        ws2.cell(row=row_idx, column=4, value=adv.get("amount", 0))
+        ws2.cell(row=row_idx, column=5, value=adv.get("mode", ""))
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    return buffer
 
 @router.post("/import/excel")
 async def import_excel(
@@ -66,105 +235,9 @@ async def import_excel(
         raise HTTPException(status_code=400, detail="File is empty")
 
     try:
-        import openpyxl
-        wb = openpyxl.load_workbook(io.BytesIO(contents), data_only=True)
-
-        items_count = 0
-        advances_count = 0
-        items = []
-        advances = []
-
-        if 'Item Details' in wb.sheetnames:
-            ws = wb['Item Details']
-            for row in ws.iter_rows(min_row=2, max_row=ws.max_row or None, values_only=True):
-                if not any(cell is not None for cell in row):
-                    break
-                if not row[0]:
-                    continue
-
-                item = {
-                    "id": str(uuid.uuid4()),
-                    "date": safe_date(row[0]),
-                    "name": safe_str(row[1]),
-                    "ref": safe_str(row[2]),
-                    "barcode": safe_str(row[3]),
-                    "price": safe_float(row[4]),
-                    "qty": safe_float(row[5]),
-                    "discount": safe_float(row[6]),
-                    "fabric_amount": safe_float(row[7]),
-                    "tailoring_status": safe_str(row[8]),
-                    "article_type": safe_str(row[9]),
-                    "order_no": safe_str(row[10]),
-                    "delivery_date": safe_date(row[11]),
-                    "tailoring_amount": safe_float(row[12]),
-                    "embroidery_status": safe_str(row[13]),
-                    "embroidery_amount": safe_float(row[14]),
-                    "addon_desc": safe_str(row[15]),
-                    "addon_amount": safe_float(row[16]),
-                    "fabric_pay_mode": safe_str(row[17]),
-                    "fabric_pay_date": safe_date(row[18]),
-                    "fabric_pending": safe_float(row[19]),
-                    "fabric_received": safe_float(row[20]),
-                    "labour_amount": safe_float(row[21]),
-                    "labour_paid": safe_str(row[22]),
-                    "labour_pay_date": safe_date(row[23]),
-                    "tailoring_pay_mode": safe_str(row[24]),
-                    "tailoring_pay_date": safe_date(row[25]),
-                    "tailoring_received": safe_float(row[26]),
-                    "tailoring_pending": safe_float(row[27]),
-                    "embroidery_pay_mode": safe_str(row[28]),
-                    "embroidery_pay_date": safe_date(row[29]),
-                    "embroidery_received": safe_float(row[30]),
-                    "embroidery_pending": safe_float(row[31]),
-                    "addon_pay_mode": safe_str(row[32]),
-                    "addon_pay_date": safe_date(row[33]),
-                    "addon_received": safe_float(row[34]),
-                    "addon_pending": safe_float(row[35]),
-                    "karigar": safe_str(row[36]) if len(row) > 36 else "N/A",
-                    "emb_labour_amount": safe_float(row[37]) if len(row) > 37 else 0,
-                    "emb_labour_paid": safe_str(row[38]) if len(row) > 38 else "N/A",
-                    "emb_labour_date": safe_date(row[39]) if len(row) > 39 else "N/A",
-                    "emb_labour_payment_mode": safe_str(row[40]) if len(row) > 40 else "N/A",
-                    # Read tally columns if present in Excel, otherwise default to False
-                    "tally_fabric": bool(row[41]) if len(row) > 41 and row[41] not in (None, "", "N/A") else False,
-                    "tally_tailoring": bool(row[42]) if len(row) > 42 and row[42] not in (None, "", "N/A") else False,
-                    "tally_embroidery": bool(row[43]) if len(row) > 43 and row[43] not in (None, "", "N/A") else False,
-                    "tally_addon": bool(row[44]) if len(row) > 44 and row[44] not in (None, "", "N/A") else False,
-                    # Read cancellation columns if present, otherwise default to not cancelled
-                    "cancelled": bool(row[45]) if len(row) > 45 and row[45] not in (None, "", "N/A") else False,
-                    "cancelled_at": safe_str(row[46]) if len(row) > 46 and row[46] not in (None, "", "N/A") else "",
-                    "cancelled_ref": safe_str(row[47]) if len(row) > 47 and row[47] not in (None, "", "N/A") else "",
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                }
-                items.append(item)
-
-            if items:
-                items_count = len(items)
-
-        if 'Advances' in wb.sheetnames:
-            ws2 = wb['Advances']
-            for row in ws2.iter_rows(min_row=2, max_row=ws2.max_row or None, values_only=True):
-                if not any(cell is not None for cell in row):
-                    break
-                if not row[0]:
-                    continue
-                dt = row[0]
-                date_str = dt.strftime("%Y-%m-%d") if hasattr(dt, 'strftime') else str(dt)[:10]
-                adv = {
-                    "id": str(uuid.uuid4()),
-                    "date": date_str,
-                    "name": str(row[1]).strip() if row[1] else "",
-                    "ref": str(row[2]).strip() if row[2] else "",
-                    "amount": float(row[3]) if row[3] else 0,
-                    "mode": str(row[4]).strip() if row[4] else "",
-                    # Read tally column if present in Excel, otherwise default to False
-                    "tally": bool(row[5]) if len(row) > 5 and row[5] not in (None, "", "N/A") else False,
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                }
-                advances.append(adv)
-
-            if advances:
-                advances_count = len(advances)
+        items, advances = await asyncio.to_thread(_parse_excel_import, contents)
+        items_count = len(items)
+        advances_count = len(advances)
 
         if mode == "replace":
             # Atomic replace using transaction (same pattern as restore)
@@ -213,76 +286,15 @@ async def export_excel(db: AsyncIOMotorDatabase = Depends(get_db), current_user:
     # Restrict to admin only
     if current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
-    
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment
 
-    wb = openpyxl.Workbook()
+    items, advances = await asyncio.gather(
+        db.items.find({}, {"_id": 0}).sort("date", 1).to_list(10000),
+        db.advances.find({}, {"_id": 0}).sort("date", 1).to_list(5000),
+    )
+    warn_if_capped(items, 10000, "GET /export/excel items")
 
-    # Items sheet
-    ws = wb.active
-    ws.title = "Item Details"
-    headers = [
-        "Date", "Name", "Ref.", "Items", "Price", "Qty", "Discount", "Fabric Amount",
-        "Tailoring?", "Article Type", "Order No.", "Delivery Date", "Tailoring Amount",
-        "Embroidery?", "Embroidery Amount", "Add-on", "Add-on Amount",
-        "Fabric Payment Mode", "Fabric Payment Date", "Fabric Pending Balance", "Fabric Payment Received",
-        "Labour Amount", "Labour Paid?", "Labour Payment Date",
-        "Tailoring Payment Mode", "Tailoring Payment Date", "Tailoring Payment Received", "Tailoring Pending Balance",
-        "Embroidery Payment Mode", "Embroidery Payment Date", "Embroidery Payment Received", "Embroidery Pending Balance",
-        "Add-On Payment Mode", "Add-On Payment Date", "Add-On Payment Received", "Add-On Pending Balance",
-        "Karigar?", "Emb Labour Amount", "Emb Labour Paid?", "Emb Labour Date", "Emb Labour Payment Mode",
-        "Tally Fabric", "Tally Tailoring", "Tally Embroidery", "Tally Addon",
-        "Cancelled", "Cancelled At", "Cancelled Ref",
-    ]
-
-    header_fill = PatternFill(start_color="C86B4D", end_color="C86B4D", fill_type="solid")
-    header_font = Font(bold=True, color="FFFFFF", size=10)
-
-    for col, header in enumerate(headers, 1):
-        cell = ws.cell(row=1, column=col, value=header)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center")
-
-    items = warn_if_capped(await db.items.find({}, {"_id": 0}).sort("date", 1).to_list(10000), 10000, "GET /export/excel items")
-    fields = [
-        "date", "name", "ref", "barcode", "price", "qty", "discount", "fabric_amount",
-        "tailoring_status", "article_type", "order_no", "delivery_date", "tailoring_amount",
-        "embroidery_status", "embroidery_amount", "addon_desc", "addon_amount",
-        "fabric_pay_mode", "fabric_pay_date", "fabric_pending", "fabric_received",
-        "labour_amount", "labour_paid", "labour_pay_date",
-        "tailoring_pay_mode", "tailoring_pay_date", "tailoring_received", "tailoring_pending",
-        "embroidery_pay_mode", "embroidery_pay_date", "embroidery_received", "embroidery_pending",
-        "addon_pay_mode", "addon_pay_date", "addon_received", "addon_pending",
-        "karigar", "emb_labour_amount", "emb_labour_paid", "emb_labour_date", "emb_labour_payment_mode",
-        "tally_fabric", "tally_tailoring", "tally_embroidery", "tally_addon",
-        "cancelled", "cancelled_at", "cancelled_ref",
-    ]
-
-    for row_idx, item in enumerate(items, 2):
-        for col_idx, field in enumerate(fields, 1):
-            ws.cell(row=row_idx, column=col_idx, value=item.get(field, ""))
-
-    # Advances sheet
-    ws2 = wb.create_sheet("Advances")
-    adv_headers = ["Advance Payment Date", "Name", "Ref", "Advance Payment Amount", "Advance Payment Mode"]
-    for col, header in enumerate(adv_headers, 1):
-        cell = ws2.cell(row=1, column=col, value=header)
-        cell.fill = header_fill
-        cell.font = header_font
-
-    advances = await db.advances.find({}, {"_id": 0}).sort("date", 1).to_list(5000)
-    for row_idx, adv in enumerate(advances, 2):
-        ws2.cell(row=row_idx, column=1, value=adv.get("date", ""))
-        ws2.cell(row=row_idx, column=2, value=adv.get("name", ""))
-        ws2.cell(row=row_idx, column=3, value=adv.get("ref", ""))
-        ws2.cell(row=row_idx, column=4, value=adv.get("amount", 0))
-        ws2.cell(row=row_idx, column=5, value=adv.get("mode", ""))
-
-    buffer = io.BytesIO()
-    wb.save(buffer)
-    buffer.seek(0)
+    # Workbook construction is CPU-bound — keep it off the event loop
+    buffer = await asyncio.to_thread(_build_excel_export, items, advances)
 
     filename = f"retail_book_export_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
     return StreamingResponse(

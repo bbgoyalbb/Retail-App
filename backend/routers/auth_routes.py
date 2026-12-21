@@ -8,6 +8,7 @@ from datetime import datetime, timezone, date, timedelta
 import uuid
 import re
 import os
+import asyncio
 import logging
 from pathlib import Path
 ROOT_DIR = Path(__file__).parent.parent
@@ -113,6 +114,30 @@ async def update_settings(data: SettingsUpdateRequest, db: AsyncIOMotorDatabase 
 # LOGO UPLOAD
 # ==========================================
 
+def _process_logo_image(contents):
+    """CPU-bound PIL work — run via asyncio.to_thread."""
+    if not _PIL_AVAILABLE:
+        raise RuntimeError("Pillow not installed")
+    import io as _io
+    # Open twice: first to read format (verify() invalidates the object),
+    # then to validate integrity.
+    img = _PILImage.open(_io.BytesIO(contents))
+    img_format = img.format  # read format BEFORE verify()
+    img.verify()
+    # Re-open for processing since verify() invalidates
+    img = _PILImage.open(_io.BytesIO(contents))
+    # Resize to max 300px dimension, maintain aspect ratio
+    MAX_DIM = 300
+    if img.width > MAX_DIM or img.height > MAX_DIM:
+        img.thumbnail((MAX_DIM, MAX_DIM), _PILImage.Resampling.LANCZOS)
+    # Convert to RGB if RGBA (for WebP compatibility)
+    if img.mode in ("RGBA", "P"):
+        img = img.convert("RGB")
+    # Save as WebP for better compression
+    output = _io.BytesIO()
+    img.save(output, format="WebP", quality=85, optimize=True)
+    return output.getvalue(), "webp"
+
 @router.post("/upload/logo")
 async def upload_logo(file: UploadFile = File(...), current_user: dict = Depends(get_current_user_dep)):
     if not file.content_type or not file.content_type.startswith("image/"):
@@ -121,28 +146,7 @@ async def upload_logo(file: UploadFile = File(...), current_user: dict = Depends
         raise HTTPException(status_code=400, detail="Image too large (max 1MB)")
     contents = await file.read()
     try:
-        if not _PIL_AVAILABLE:
-            raise RuntimeError("Pillow not installed")
-        import io as _io
-        # Open twice: first to read format (verify() invalidates the object),
-        # then to validate integrity.
-        img = _PILImage.open(_io.BytesIO(contents))
-        img_format = img.format  # read format BEFORE verify()
-        img.verify()
-        # Re-open for processing since verify() invalidates
-        img = _PILImage.open(_io.BytesIO(contents))
-        # Resize to max 300px dimension, maintain aspect ratio
-        MAX_DIM = 300
-        if img.width > MAX_DIM or img.height > MAX_DIM:
-            img.thumbnail((MAX_DIM, MAX_DIM), _PILImage.Resampling.LANCZOS)
-        # Convert to RGB if RGBA (for WebP compatibility)
-        if img.mode in ("RGBA", "P"):
-            img = img.convert("RGB")
-        # Save as WebP for better compression
-        output = _io.BytesIO()
-        img.save(output, format="WebP", quality=85, optimize=True)
-        contents = output.getvalue()
-        ext = "webp"
+        contents, ext = await asyncio.to_thread(_process_logo_image, contents)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid or corrupt image file")
     upload_dir = ROOT_DIR / "static" / "uploads"
@@ -313,8 +317,10 @@ async def list_users(
 ):
     if current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admins can list users")
-    users = await db.users.find({}, {"password_hash": 0}).skip(skip).limit(limit).to_list(length=limit)
-    total = await db.users.count_documents({})
+    users, total = await asyncio.gather(
+        db.users.find({}, {"password_hash": 0}).skip(skip).limit(limit).to_list(length=limit),
+        db.users.count_documents({}),
+    )
     for u in users:
         u["_id"] = str(u["_id"])
     return {"users": users, "total": total, "skip": skip, "limit": limit}
@@ -403,12 +409,11 @@ async def list_audit_logs(
                 raise HTTPException(status_code=400, detail="Invalid date_to format. Use YYYY-MM-DD")
         query_filter["timestamp"] = date_filter
     
-    cursor = db.audit_logs.find(query_filter).sort("timestamp", -1).skip(skip).limit(limit)
-    docs = await cursor.to_list(length=limit)
+    docs, total_count = await asyncio.gather(
+        db.audit_logs.find(query_filter).sort("timestamp", -1).skip(skip).limit(limit).to_list(length=limit),
+        db.audit_logs.count_documents(query_filter),
+    )
     for d in docs:
         d["_id"] = str(d["_id"])
-    
-    # Get total count for pagination
-    total_count = await db.audit_logs.count_documents(query_filter)
-    
+
     return {"logs": docs, "count": len(docs), "total": total_count}

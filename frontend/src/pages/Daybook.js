@@ -682,7 +682,7 @@ export default function Daybook() {
     visible.forEach(e => {
       ["fabric","tailoring","embroidery","addon","advance"].forEach(cat => {
         const amt = e[cat] || 0;
-        if (amt > 0) {
+        if (amt !== 0) {
           const raw = e.modes?.[cat] || "Unknown";
           const m = raw.replace(/^Settled\s*-?\s*/i, "").trim() || raw;
           byMode[m] = (byMode[m] || 0) + amt;
@@ -771,7 +771,7 @@ export default function Daybook() {
                 </div>
                 <div className="flex-1 p-6 flex flex-wrap gap-8 items-center">
                   {Object.entries(summaryStats.byMode)
-                    .filter(([,v]) => v > 0)
+                    .filter(([,v]) => v !== 0)
                     .sort((a,b) => b[1]-a[1])
                     .map(([mode, amt]) => (
                       <div key={mode} className="flex flex-col">

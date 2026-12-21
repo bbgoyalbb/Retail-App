@@ -168,24 +168,83 @@ async def get_daybook_dates(db: AsyncIOMotorDatabase = Depends(get_db), current_
 @router.get("/daybook/pending-count")
 async def get_daybook_pending_count(db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
     """Return the number of untallied payment entries across all dates.
-    Uses the exact same logic as the daybook endpoint and frontend isFullyTallied.
+    Uses the exact same logic as the daybook endpoint and frontend isFullyTallied,
+    but computed as a compact aggregation — only pending (date, ref) keys are
+    returned instead of rebuilding every entry document.
     """
-    # Get ALL entries (no date filter)
-    entries = await _build_daybook_entries(db, date_filter=None)
-    
-    # Apply the exact same logic as frontend isFullyTallied
-    count = 0
-    for entry in entries:
-        ts = entry.get("tally_status", {})
-        # Check each category - if amount != 0 and not tallied, entry is pending
-        if (entry.get("fabric", 0) != 0 and not ts.get("fabric")) or \
-           (entry.get("tailoring", 0) != 0 and not ts.get("tailoring")) or \
-           (entry.get("embroidery", 0) != 0 and not ts.get("embroidery")) or \
-           (entry.get("addon", 0) != 0 and not ts.get("addon")) or \
-           (entry.get("advance", 0) != 0 and not ts.get("advance")):
-            count += 1
-    
-    return {"count": count}
+    # Same 12-month window as _build_daybook_entries(date_filter=None)
+    twelve_months_ago = (datetime.now(timezone.utc) - timedelta(days=365)).strftime("%Y-%m-%d")
+
+    # An entry is pending for a category when the summed received != 0 AND at
+    # least one contributing item is untallied (tally AND-logic across items).
+    def _cat_pipeline(pay_date_f, received_f, tally_f):
+        return [
+            # Contributors: non-zero received with a usable pay date.
+            # "$ne": "N/A" also matches missing fields in Mongo, so require $exists.
+            {"$match": {
+                pay_date_f: {"$exists": True, "$ne": "N/A"},
+                received_f: {"$exists": True, "$nin": [0, None, ""]},
+            }},
+            {"$group": {
+                "_id": {"d": f"${pay_date_f}", "r": "$ref"},
+                "total": {"$sum": f"${received_f}"},
+                "untallied": {"$max": {"$cond": [{"$eq": [f"${tally_f}", True]}, 0, 1]}},
+            }},
+            {"$match": {"total": {"$ne": 0}, "untallied": 1}},
+            {"$project": {"_id": 0, "d": "$_id.d", "r": "$_id.r"}},
+        ]
+
+    item_match = {
+        "cancelled": {"$ne": True},
+        "$or": [
+            {"fabric_pay_date":     {"$gte": twelve_months_ago}},
+            {"tailoring_pay_date":  {"$gte": twelve_months_ago}},
+            {"embroidery_pay_date": {"$gte": twelve_months_ago}},
+            {"addon_pay_date":      {"$gte": twelve_months_ago}},
+        ],
+    }
+    items_pipeline = [{"$match": item_match}, {"$facet": {
+        "fabric":     _cat_pipeline("fabric_pay_date",     "fabric_received",     "tally_fabric"),
+        "tailoring":  _cat_pipeline("tailoring_pay_date",  "tailoring_received",  "tally_tailoring"),
+        "embroidery": _cat_pipeline("embroidery_pay_date", "embroidery_received", "tally_embroidery"),
+        "addon":      _cat_pipeline("addon_pay_date",      "addon_received",      "tally_addon"),
+    }}]
+
+    # Advances: entry pending when summed amount != 0 and at least one advance
+    # is untallied. Python skips falsy dates/amounts; "N/A" dates are truthy
+    # and kept, matching get_or_create behavior.
+    advances_pipeline = [
+        {"$match": {
+            "date": {"$gte": twelve_months_ago},
+            "amount": {"$exists": True, "$nin": [0, None, ""]},
+        }},
+        {"$group": {
+            "_id": {"d": "$date", "r": "$ref"},
+            "total": {"$sum": "$amount"},
+            "untallied": {"$max": {"$cond": [{"$eq": ["$tally", True]}, 0, 1]}},
+        }},
+        {"$match": {"total": {"$ne": 0}, "untallied": 1}},
+        {"$project": {"_id": 0, "d": "$_id.d", "r": "$_id.r"}},
+    ]
+
+    items_res, adv_res = await asyncio.gather(
+        db.items.aggregate(items_pipeline).to_list(1),
+        db.advances.aggregate(advances_pipeline).to_list(5000),
+    )
+
+    pending_keys = set()
+    r = items_res[0] if items_res else {}
+    for cat in ("fabric", "tailoring", "embroidery", "addon"):
+        for row in r.get(cat, []):
+            # Python keys entries by (pay_date, ref); only "N/A"/missing pay
+            # dates and falsy received are skipped upstream — "" and null
+            # dates still form entries, so add every surviving group.
+            pending_keys.add((row["d"], row.get("r") or ""))
+    for row in adv_res:
+        if row.get("d"):
+            pending_keys.add((row["d"], row.get("r") or ""))
+
+    return {"count": len(pending_keys)}
 
 @router.post("/daybook/tally")
 async def tally_entries(req: TallyRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):

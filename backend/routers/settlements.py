@@ -58,7 +58,10 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
     if total_allocated == 0:
         raise HTTPException(status_code=400, detail="Please allocate at least some amount")
 
-    current_balances = await get_settlement_balances(db=db, ref=req.ref, current_user=current_user)
+    current_balances, all_items = await asyncio.gather(
+        get_settlement_balances(db=db, ref=req.ref, current_user=current_user),
+        db.items.find({"ref": req.ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500),
+    )
 
     available_advance = round_money(current_balances["advance"])
     # Fix: Use the specific advance_amount provided by frontend without additional rounding
@@ -83,8 +86,6 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
     # Pool-match is validated on the frontend as a warning, not a hard block here.
 
     # Fetch items ONCE for all categories - prevents 4x database round trips
-    all_items = await db.items.find({"ref": req.ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500)
-
     shared_bulk_ops: list = []
 
     def collect_pro_rata(pay_mode_field, pay_date_field, received_field, pending_field, total_to_pay):
@@ -248,8 +249,10 @@ def _advance_split(advances, old_dates):
 
 @router.get("/settlements/details")
 async def get_settlement_details(ref: str = Query(...), db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
-    items = await db.items.find({"ref": ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500)
-    advances = await db.advances.find({"ref": ref}, {"_id": 0}).to_list(500)
+    items, advances = await asyncio.gather(
+        db.items.find({"ref": ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500),
+        db.advances.find({"ref": ref}, {"_id": 0}).to_list(500),
+    )
 
     categories = {}
     old_dates = set()
@@ -291,7 +294,10 @@ async def edit_settlement(req: SettlementEditRequest, db: AsyncIOMotorDatabase =
     if req.amount_received < 0:
         raise HTTPException(status_code=400, detail="Amount received cannot be negative")
 
-    items = await db.items.find({"ref": req.ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500)
+    items, advances = await asyncio.gather(
+        db.items.find({"ref": req.ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500),
+        db.advances.find({"ref": req.ref}, {"_id": 0}).to_list(500),
+    )
 
     # Collect settled categories and their eligible items
     cat_data = {}
@@ -307,7 +313,6 @@ async def edit_settlement(req: SettlementEditRequest, db: AsyncIOMotorDatabase =
     if not cat_data:
         raise HTTPException(status_code=400, detail="No settled categories found for this order")
 
-    advances = await db.advances.find({"ref": req.ref}, {"_id": 0}).to_list(500)
     consumed, new_adv = _advance_split(advances, old_dates)
 
     # Target total to distribute across settled categories:

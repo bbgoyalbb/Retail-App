@@ -5,7 +5,8 @@ import App from "@/App";
 import * as serviceWorkerRegistration from "./serviceWorkerRegistration";
 
 // Global safeguard: wrap Object.values to return [] when called with null/undefined
-try {
+// (debug instrumentation — disabled in production builds)
+if (process.env.NODE_ENV !== "production") try {
   const _origValues = Object.values;
   Object.values = function (obj) {
     if (obj === null || obj === undefined) {
@@ -46,7 +47,8 @@ try {
 }
 
 // Instrument React.createElement to capture recent elements and props (keeps a small ring buffer)
-try {
+// (debug instrumentation — disabled in production builds)
+if (process.env.NODE_ENV !== "production") try {
   const origCreate = React.createElement;
   const MAX_RECENT = 50;
   window.__RECENT_REACT_ELEMENTS = window.__RECENT_REACT_ELEMENTS || [];

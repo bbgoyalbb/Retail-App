@@ -557,7 +557,7 @@ export default function JobWork() {
               <MagnifyingGlass size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <select value={orderFilter} onChange={e => setOrderFilter(e.target.value)} className="w-full h-10 pl-9 pr-4 text-[11px] font-bold uppercase tracking-wider bg-background text-foreground border border-muted-foreground/20 rounded-lg focus:ring-2 focus:ring-primary appearance-none cursor-pointer">
                 <option value="All">All Order References</option>
-                {filters.order_nos?.sort().map(o => <option key={o} value={o}>{o}</option>)}
+                {[...(filters.order_nos || [])].sort().map(o => <option key={o} value={o}>{o}</option>)}
               </select>
             </div>
 
@@ -565,7 +565,7 @@ export default function JobWork() {
               <Calendar size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <select value={dateFilter} onChange={e => setDateFilter(e.target.value)} className="w-full h-10 pl-9 pr-4 text-[11px] font-bold uppercase tracking-wider bg-background text-foreground border border-muted-foreground/20 rounded-lg focus:ring-2 focus:ring-primary appearance-none cursor-pointer">
                 <option value="All">All Booking Dates</option>
-                {filters.dates?.sort().reverse().map(d => <option key={d} value={d}>{d}</option>)}
+                {[...(filters.dates || [])].sort().reverse().map(d => <option key={d} value={d}>{d}</option>)}
               </select>
             </div>
 
@@ -573,7 +573,7 @@ export default function JobWork() {
               <Calendar size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-info" />
               <select value={deliveryFilter} onChange={e => setDeliveryFilter(e.target.value)} className="w-full h-10 pl-9 pr-4 text-[11px] font-bold uppercase tracking-wider bg-background text-foreground border border-muted-foreground/20 rounded-lg focus:ring-2 focus:ring-primary appearance-none cursor-pointer">
                 <option value="All">All Delivery Deadlines</option>
-                {filters.delivery_dates?.sort().reverse().map(d => <option key={d} value={d}>{d}</option>)}
+                {[...(filters.delivery_dates || [])].sort().reverse().map(d => <option key={d} value={d}>{d}</option>)}
               </select>
             </div>
           </div>

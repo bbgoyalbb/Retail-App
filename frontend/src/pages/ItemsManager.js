@@ -674,7 +674,24 @@ export default function ItemsManager() {
     setSelectedSection(sectionKey);
     setEditMode(mode);
     const itemList = Array.isArray(items) ? items : [items];
-    const full = await Promise.all(itemList.map(i => getItem(i.id).then(r => r.data).catch(() => i)));
+    // Batch-fetch full docs by ref (one request) instead of N individual getItem calls;
+    // fall back per-item for anything missing (e.g. deleted between list and edit).
+    const refs = [...new Set(itemList.map(i => i.ref).filter(Boolean))];
+    let full;
+    if (refs.length > 0) {
+      try {
+        const res = await getItems({ refs: refs.join(","), limit: 0, include_cancelled: true });
+        const byId = new Map((res.data?.items || []).map(i => [i.id, i]));
+        const missing = itemList.filter(i => !byId.has(i.id));
+        const fetched = await Promise.all(missing.map(i => getItem(i.id).then(r => r.data).catch(() => i)));
+        const fetchedMap = new Map(fetched.map(i => [i.id, i]));
+        full = itemList.map(i => byId.get(i.id) || fetchedMap.get(i.id) || i);
+      } catch {
+        full = await Promise.all(itemList.map(i => getItem(i.id).then(r => r.data).catch(() => i)));
+      }
+    } else {
+      full = await Promise.all(itemList.map(i => getItem(i.id).then(r => r.data).catch(() => i)));
+    }
     const init = {}, orig = {};
     full.forEach(item => { init[item.id] = { ...item }; orig[item.id] = { ...item }; });
     setEditItems(full); setEditData(init); setOriginalData(orig);
@@ -785,16 +802,17 @@ export default function ItemsManager() {
     const affectedRefs = new Set(editItems.map(i => i.ref).filter(Boolean));
     // Advances
     if (selectedSection === "advances") {
-      let ok=0, fail=0;
-      for (const id of deletedAdvances) { try { await deleteAdvance(id); ok++; } catch { fail++; } }
-      for (const [id, data] of Object.entries(advanceData)) {
-        try {
-          const orig=origAdvData[id]; const ch={};
-          Object.keys(data).forEach(k=>{ if(JSON.stringify(data[k])!==JSON.stringify(orig?.[k])) ch[k]=data[k]; });
-          if (Object.keys(ch).length) await updateAdvance(id, ch); ok++;
-        } catch { fail++; }
-      }
-      for (const a of newAdvances) { try { const {id,...d}=a; await createAdvance(d); ok++; } catch { fail++; } }
+      const count = (results) => results.reduce((acc, r) => { acc[r.status === "fulfilled" ? "ok" : "fail"]++; return acc; }, { ok: 0, fail: 0 });
+      const delResults = await Promise.allSettled(deletedAdvances.map(id => deleteAdvance(id)));
+      const updResults = await Promise.allSettled(Object.entries(advanceData).map(async ([id, data]) => {
+        const orig=origAdvData[id]; const ch={};
+        Object.keys(data).forEach(k=>{ if(JSON.stringify(data[k])!==JSON.stringify(orig?.[k])) ch[k]=data[k]; });
+        if (Object.keys(ch).length) await updateAdvance(id, ch);
+      }));
+      const newResults = await Promise.allSettled(newAdvances.map(a => { const {id, ...d}=a; return createAdvance(d); }));
+      const { ok, fail } = [delResults, updResults, newResults].reduce((acc, rs) => {
+        const c = count(rs); acc.ok += c.ok; acc.fail += c.fail; return acc;
+      }, { ok: 0, fail: 0 });
       setSaving(false); setSelectedSection(null);
       setAdvanceData({}); setOrigAdvData({}); setNewAdvances([]); setDeletedAdvances([]); setEditItems([]);
       toast({ title: fail===0?"Success":"Partial Success", description: fail===0?`Advances saved`:`${fail} operations failed`, variant: fail===0?"default":"destructive" });
@@ -838,12 +856,18 @@ export default function ItemsManager() {
   const handleDelete = async () => {
     if (!delConfirm) return;
     try {
+      let delFailed = 0;
       if (delMode === "order") {
-        for (const id of delConfirm.items.map(i => i.id)) await deleteItem(id);
+        const rs = await Promise.allSettled(delConfirm.items.map(i => deleteItem(i.id)));
+        delFailed = rs.filter(r => r.status === "rejected").length;
       } else {
         await deleteItem(delConfirm.id);
       }
-      toast({ title: "Deleted", description: delMode === "order" ? `Order ${delConfirm.ref} deleted` : "Item deleted" });
+      if (delFailed > 0) {
+        toast({ title: "Partial Delete", description: `${delFailed} of ${delConfirm.items.length} items failed to delete`, variant: "destructive" });
+      } else {
+        toast({ title: "Deleted", description: delMode === "order" ? `Order ${delConfirm.ref} deleted` : "Item deleted" });
+      }
     } catch {
       toast({ title: "Error", description: "Failed to delete", variant: "destructive" });
     }
