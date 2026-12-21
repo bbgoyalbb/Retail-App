@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { getDaybook, getDaybookDates, tallyEntries, invalidateDaybookPendingCache, invalidateDaybookDatesCache } from "@/api";
+import { getDaybook, getDaybookDates, tallyEntries, invalidateDaybookPendingCache, invalidateDaybookDatesCache, getItems, getAdvances, invalidateItemsCache, invalidateAdvancesCache } from "@/api";
 import { dataEvents } from "@/lib/dataEvents";
 import { fmt } from "@/lib/fmt";
+import { buildGrouped } from "@/lib/groupedOrders";
+import OrderDetailPane from "@/components/OrderDetailPane";
+import SettlementPanel from "@/components/SettlementPanel";
 import { 
   Check, Circle, ArrowsClockwise, CaretDown, 
   CalendarCheck, Receipt, Wallet, Scissors, PaintBrush, 
@@ -70,7 +73,7 @@ function TallyButton({ isTallied, onClick, hasAmount, label, loading }) {
   );
 }
 
-function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter, nameFilter }) {
+function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter, nameFilter, onRefClick, activeRef }) {
   const { toast } = useToast();
   const [sortKey, setSortKey] = useState("date");
   const [sortDir, setSortDir] = useState("desc");
@@ -315,9 +318,17 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                     <div className="flex flex-col gap-1.5 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[10px] font-black text-muted-foreground">{entry.date}</span>
-                        <Badge variant="outline" className="font-mono text-[10px] h-5 px-1.5 font-bold text-primary border-primary/20 bg-primary/5">
-                          {entry.ref}
-                        </Badge>
+                        <button
+                          type="button"
+                          onClick={() => onRefClick && onRefClick(entry)}
+                          disabled={!entry.ref}
+                          className={cn("transition-all", entry.ref === activeRef && "ring-2 ring-primary/50 rounded-md", !entry.ref && "opacity-40 cursor-default")}
+                          aria-label={entry.ref ? `View order ${entry.ref}` : "No order reference"}
+                        >
+                          <Badge variant="outline" className={cn("font-mono text-[10px] h-5 px-1.5 font-bold border-primary/20 bg-primary/5", entry.ref ? "text-primary hover:bg-primary/15 cursor-pointer" : "text-muted-foreground")}>
+                            {entry.ref || "—"}
+                          </Badge>
+                        </button>
                       </div>
                       <span className="text-sm font-black text-foreground truncate uppercase tracking-tight">{entry.name}</span>
                     </div>
@@ -473,14 +484,22 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                     const anyUpdating = activeCats(entry).some(c => updatingTally[`${rowKey(entry)}:${c}`]);
 
                     rows.push(
-                      <tr key={rowKey(entry)} className="hover:bg-primary/[0.02] transition-colors group">
+                      <tr key={rowKey(entry)} className={cn("hover:bg-primary/[0.02] transition-colors group", entry.ref === activeRef && "bg-primary/[0.05]")}>
                         <td className="px-4 py-4">
                           <span className="font-mono text-[11px] font-black text-muted-foreground/60">{entry.date || "—"}</span>
                         </td>
                         <td className="px-4 py-4">
-                          <Badge variant="outline" className="font-mono text-[10px] font-black text-primary border-primary/20 bg-primary/5">
-                            {entry.ref}
-                          </Badge>
+                          <button
+                            type="button"
+                            onClick={() => onRefClick && onRefClick(entry)}
+                            disabled={!entry.ref}
+                            className={cn("transition-all", entry.ref ? "hover:opacity-80" : "opacity-40 cursor-default")}
+                            aria-label={entry.ref ? `View order ${entry.ref}` : "No order reference"}
+                          >
+                            <Badge variant="outline" className={cn("font-mono text-[10px] font-black border-primary/20 bg-primary/5", entry.ref ? "text-primary cursor-pointer" : "text-muted-foreground")}>
+                              {entry.ref || "—"}
+                            </Badge>
+                          </button>
                         </td>
                         <td className="px-4 py-4">
                           <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors uppercase tracking-tight">{entry.name}</span>
@@ -534,6 +553,15 @@ export default function Daybook() {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  // Order detail pane state
+  const [paneRef, setPaneRef] = useState(null);        // { ref, name } of the open order
+  const [paneGroup, setPaneGroup] = useState(null);    // buildGrouped-shaped order group
+  const [paneAdvances, setPaneAdvances] = useState([]);
+  const [paneLoading, setPaneLoading] = useState(false);
+  const [paneError, setPaneError] = useState(false);
+  const [settleOrders, setSettleOrders] = useState(null);
+  const paneReqId = useRef(0); // guards against out-of-order pane fetches
+
   const uniqueRefs  = useMemo(() => ["All", ...Array.from(new Set(entries.map(e => e.ref).filter(Boolean))).sort()],  [entries]);
   const uniqueNames = useMemo(() => ["All", ...Array.from(new Set(entries.map(e => e.name).filter(Boolean))).sort()], [entries]);
 
@@ -578,6 +606,73 @@ export default function Daybook() {
     await tallyEntries({ entry_ids: [ref], date, category, action });
     invalidateDaybookPendingCache();
     dataEvents.dispatchEvent(new Event("daybook"));
+  };
+
+  // ─── Order detail pane ────────────────────────────────────
+  const refreshPane = useCallback(async (ref) => {
+    if (!ref) {
+      setPaneGroup(null);
+      setPaneAdvances([]);
+      setPaneError("empty");
+      setPaneLoading(false);
+      return;
+    }
+    const reqId = ++paneReqId.current;
+    setPaneLoading(true);
+    setPaneError(false);
+    try {
+      const [itemsRes, advRes] = await Promise.all([
+        getItems({ ref, limit: 0, summary: true }),
+        // Advances are supplementary — don't let their failure block the order view
+        getAdvances({ ref }).catch(() => ({ data: [] })),
+      ]);
+      if (reqId !== paneReqId.current) return; // a newer request superseded this one
+      const items = itemsRes.data?.items || [];
+      const advs = Array.isArray(advRes.data) ? advRes.data : [];
+      const grp = items.length ? (buildGrouped(items, advs)[ref] || null) : null;
+      if (!grp) {
+        setPaneGroup(null);
+        setPaneAdvances([]);
+        setPaneError("notfound");
+      } else {
+        setPaneGroup(grp);
+        setPaneAdvances(advs.filter(a => a.ref === ref));
+      }
+    } catch (err) {
+      console.error("Failed to load order for daybook pane", ref, err);
+      if (reqId !== paneReqId.current) return;
+      setPaneGroup(null);
+      setPaneAdvances([]);
+      setPaneError("error");
+    } finally {
+      if (reqId === paneReqId.current) setPaneLoading(false);
+    }
+  }, []);
+
+  const openOrder = (entry) => {
+    if (!entry?.ref) return;
+    if (paneRef?.ref === entry.ref) { closePane(); return; }
+    setPaneRef({ ref: entry.ref, name: entry.name || "" });
+    setPaneGroup(null);
+    setPaneAdvances([]);
+    setPaneError(false);
+    refreshPane(entry.ref);
+  };
+
+  const closePane = () => {
+    paneReqId.current++; // invalidate any in-flight fetch
+    setPaneRef(null);
+    setPaneGroup(null);
+    setPaneAdvances([]);
+    setPaneError(false);
+  };
+
+  const handlePaneSettled = () => {
+    invalidateItemsCache();
+    invalidateAdvancesCache();
+    invalidateDaybookPendingCache();
+    dataEvents.dispatchEvent(new Event("daybook")); // reloads entries via existing listener
+    if (paneRef) refreshPane(paneRef.ref);
   };
 
   const summaryStats = useMemo(() => {
@@ -750,15 +845,59 @@ export default function Daybook() {
         </CardContent>
       </Card>
 
-      {loading ? (
-        <div className="space-y-6">
-          <Skeleton className="h-20 w-full rounded-xl" />
-          <div className="space-y-4">
-            {[1,2,3,4,5].map(i => <Skeleton key={i} className="h-16 w-full rounded-xl" />)}
-          </div>
+      <div className="flex flex-col lg:flex-row gap-4 items-start">
+        <div className="flex-1 min-w-0 w-full">
+          {loading ? (
+            <div className="space-y-6">
+              <Skeleton className="h-20 w-full rounded-xl" />
+              <div className="space-y-4">
+                {[1,2,3,4,5].map(i => <Skeleton key={i} className="h-16 w-full rounded-xl" />)}
+              </div>
+            </div>
+          ) : (
+            <DaybookTable entries={entries} onCategoryTally={handleCategoryTally} loading={loading} dateFilter={dateFilter} refFilter={refFilter} nameFilter={nameFilter} onRefClick={openOrder} activeRef={paneRef?.ref} />
+          )}
         </div>
-      ) : (
-        <DaybookTable entries={entries} onCategoryTally={handleCategoryTally} loading={loading} dateFilter={dateFilter} refFilter={refFilter} nameFilter={nameFilter} />
+
+        {paneRef && (
+          <div className="w-full lg:w-[440px] flex-shrink-0">
+            <div className="lg:sticky lg:top-4 bg-card border border-border/50 rounded-2xl shadow-xl shadow-black/5 overflow-hidden h-[75vh] flex flex-col">
+              {paneLoading ? (
+                <div className="p-5 space-y-4">
+                  <Skeleton className="h-16 w-full rounded-xl" />
+                  <Skeleton className="h-40 w-full rounded-xl" />
+                  <Skeleton className="h-40 w-full rounded-xl" />
+                </div>
+              ) : paneError ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
+                  <Warning size={40} className="text-muted-foreground/30" weight="duotone" />
+                  <p className="text-xs font-black uppercase tracking-[0.2em] text-muted-foreground">
+                    {paneError === "notfound" ? "No order items found for this reference" : paneError === "empty" ? "This entry has no order reference" : "Could not load order"}
+                  </p>
+                  {paneError !== "empty" && (
+                    <Button variant="outline" size="sm" onClick={() => refreshPane(paneRef.ref)} className="h-8 text-[10px] font-bold uppercase tracking-widest">Retry</Button>
+                  )}
+                </div>
+              ) : paneGroup ? (
+                <OrderDetailPane
+                  selectedGroups={[paneGroup]}
+                  advances={paneAdvances}
+                  onClose={closePane}
+                  onPay={() => setSettleOrders([{ ref: paneGroup.ref, name: paneGroup.name || paneRef.name || "" }])}
+                  onGroupChanged={() => { if (paneRef) refreshPane(paneRef.ref); }}
+                />
+              ) : null}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {settleOrders && (
+        <SettlementPanel
+          orders={settleOrders}
+          onClose={() => setSettleOrders(null)}
+          onSuccess={handlePaneSettled}
+        />
       )}
     </div>
   );

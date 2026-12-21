@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { buildGrouped } from "@/lib/groupedOrders";
 
 // Virtual list row component
 const Row = ({ index, style, data }) => {
@@ -283,37 +284,7 @@ const isOrderSettled = (group) => {
   });
 };
 
-const buildGrouped = (items = [], advList = []) => {
-  const g = {};
-  const safeItems = Array.isArray(items) ? items : [];
-  const safeAdvances = Array.isArray(advList) ? advList : [];
-
-  safeItems.forEach(item => {
-    if (!item || !item.ref) return;
-    if (!g[item.ref]) g[item.ref] = {
-      ref: item.ref, name: item.name, date: item.date, items: [],
-      totals: { fabric: 0, tailoring: 0, embroidery: 0, addon: 0, advance: 0, total: 0, received: 0, pending: 0 },
-    };
-    const gr = g[item.ref];
-    gr.items.push(item);
-    gr.totals.fabric      += item.fabric_amount || 0;
-    gr.totals.tailoring   += item.tailoring_amount || 0;
-    gr.totals.embroidery  += item.embroidery_amount || 0;
-    gr.totals.addon       += item.addon_amount || 0;
-    gr.totals.total       += (item.fabric_amount || 0) + (item.tailoring_amount || 0) + (item.embroidery_amount || 0) + (item.addon_amount || 0);
-    gr.totals.received    += (item.fabric_received || 0) + (item.tailoring_received || 0) + (item.embroidery_received || 0) + (item.addon_received || 0);
-    if (!String(item.fabric_pay_mode || "").startsWith("Settled"))     gr.totals.pending += item.fabric_pending || 0;
-    if (!String(item.tailoring_pay_mode || "").startsWith("Settled"))  gr.totals.pending += item.tailoring_pending || 0;
-    if (!String(item.embroidery_pay_mode || "").startsWith("Settled")) gr.totals.pending += item.embroidery_pending || 0;
-    if (!String(item.addon_pay_mode || "").startsWith("Settled"))      gr.totals.pending += item.addon_pending || 0;
-  });
-
-  safeAdvances.forEach(adv => {
-    if (!adv || !adv.ref || !g[adv.ref]) return;
-    g[adv.ref].totals.advance += adv.amount || 0;
-  });
-  return g;
-};
+// buildGrouped lives in @/lib/groupedOrders (shared with Daybook order pane)
 
 // ─── Main page ────────────────────────────────────────────────
 export default function ItemsManager() {

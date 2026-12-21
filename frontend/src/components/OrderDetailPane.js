@@ -171,35 +171,41 @@ function ArticleWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDel
                         </div>
                       ))}
                       
-                      {!item.cancelled && (
+                      {!item.cancelled && (onEdit || onCancelItem || onDeleteItem) && (
                         <div className="flex items-center gap-2 pt-3 border-t border-border/40 border-dashed mt-2 transition-all">
-                          <Button 
-                            variant="secondary" 
-                            size="sm" 
-                            className="flex-1 h-7 text-[10px] font-bold uppercase tracking-wider gap-1.5"
-                            onClick={() => onEdit("items",[item],"item")}
-                            aria-label="Edit item"
-                          >
-                            <PencilSimple size={12} weight="bold" aria-hidden="true" /> Edit
-                          </Button>
-                          <Button 
-                            variant="outline" 
-                            size="sm" 
-                            className="flex-1 h-7 text-[10px] font-bold uppercase tracking-wider gap-1.5 border-warning/30 text-warning hover:bg-warning/10"
-                            onClick={() => onCancelItem(item)}
-                            aria-label="Cancel item"
-                          >
-                            <X size={12} weight="bold" aria-hidden="true" /> Cancel
-                          </Button>
-                          <Button 
-                            variant="ghost" 
-                            size="icon" 
-                            className="h-7 w-7 text-destructive hover:bg-destructive/10"
-                            onClick={() => onDeleteItem(item)}
-                            aria-label="Delete item"
-                          >
-                            <Trash size={14} weight="bold" aria-hidden="true" />
-                          </Button>
+                          {onEdit && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="flex-1 h-7 text-[10px] font-bold uppercase tracking-wider gap-1.5"
+                              onClick={() => onEdit("items",[item],"item")}
+                              aria-label="Edit item"
+                            >
+                              <PencilSimple size={12} weight="bold" aria-hidden="true" /> Edit
+                            </Button>
+                          )}
+                          {onCancelItem && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="flex-1 h-7 text-[10px] font-bold uppercase tracking-wider gap-1.5 border-warning/30 text-warning hover:bg-warning/10"
+                              onClick={() => onCancelItem(item)}
+                              aria-label="Cancel item"
+                            >
+                              <X size={12} weight="bold" aria-hidden="true" /> Cancel
+                            </Button>
+                          )}
+                          {onDeleteItem && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-destructive hover:bg-destructive/10"
+                              onClick={() => onDeleteItem(item)}
+                              aria-label="Delete item"
+                            >
+                              <Trash size={14} weight="bold" aria-hidden="true" />
+                            </Button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -290,7 +296,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
               {/* Fabric */}
               {safeGroup.totals.fabric > 0 && (
                 <SectionAccordion icon={Package} label="Fabric" amount={safeGroup.totals.fabric}
-                  onEdit={() => onEdit("items", safeGroup.items, "order")}>
+                  onEdit={onEdit ? () => onEdit("items", safeGroup.items, "order") : undefined}>
                   {safeGroup.items.filter(i => i.fabric_amount > 0).map(item => (
                     <div key={item.id} className="group/row py-2.5 border-b border-border/40 last:border-0">
                       <div className="flex items-start justify-between gap-3">
@@ -310,11 +316,17 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
                           )}
                         </div>
                       </div>
-                      {!item.cancelled && (
+                      {!item.cancelled && (onEdit || onCancelItem || onDeleteItem) && (
                         <div className="flex items-center gap-1 mt-2 transition-opacity">
-                          <Button variant="ghost" size="icon" className="h-6 w-6 text-primary hover:bg-primary/10" onClick={() => onEdit("items",[item],"item")} aria-label="Edit item"><PencilSimple size={12} aria-hidden="true"/></Button>
-                          <Button variant="ghost" size="icon" className="h-6 w-6 text-warning hover:bg-warning/10" onClick={() => onCancelItem(item)} aria-label="Cancel item"><X size={12} aria-hidden="true"/></Button>
-                          <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:bg-destructive/10" onClick={() => onDeleteItem(item)} aria-label="Delete item"><Trash size={12} aria-hidden="true"/></Button>
+                          {onEdit && (
+                            <Button variant="ghost" size="icon" className="h-6 w-6 text-primary hover:bg-primary/10" onClick={() => onEdit("items",[item],"item")} aria-label="Edit item"><PencilSimple size={12} aria-hidden="true"/></Button>
+                          )}
+                          {onCancelItem && (
+                            <Button variant="ghost" size="icon" className="h-6 w-6 text-warning hover:bg-warning/10" onClick={() => onCancelItem(item)} aria-label="Cancel item"><X size={12} aria-hidden="true"/></Button>
+                          )}
+                          {onDeleteItem && (
+                            <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:bg-destructive/10" onClick={() => onDeleteItem(item)} aria-label="Delete item"><Trash size={12} aria-hidden="true"/></Button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -325,7 +337,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
               {/* Tailoring */}
               {safeGroup.totals.tailoring > 0 && (
                 <SectionAccordion icon={Scissors} label="Tailoring" amount={safeGroup.totals.tailoring}
-                  onEdit={() => onEdit("tailoring", safeGroup.items, "order")}>
+                  onEdit={onEdit ? () => onEdit("tailoring", safeGroup.items, "order") : undefined}>
                   {safeGroup.items.filter(i => i.tailoring_amount > 0).map(item => (
                     <div key={item.id} className="group/row py-2.5 border-b border-border/40 last:border-0 flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
@@ -347,7 +359,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
                             </p>
                           )}
                         </div>
-                        {!item.cancelled && (
+                        {!item.cancelled && onEdit && (
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-primary hover:bg-primary/10 -mt-1" onClick={() => onEdit("tailoring",[item],"item")} aria-label="Edit tailoring"><PencilSimple size={12} aria-hidden="true"/></Button>
                         )}
                       </div>
@@ -359,7 +371,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
               {/* Embroidery */}
               {safeGroup.totals.embroidery > 0 && (
                 <SectionAccordion icon={Info} label="Embroidery" amount={safeGroup.totals.embroidery}
-                  onEdit={() => onEdit("embroidery", safeGroup.items, "order")}>
+                  onEdit={onEdit ? () => onEdit("embroidery", safeGroup.items, "order") : undefined}>
                   {safeGroup.items.filter(i => i.embroidery_amount > 0).map(item => (
                     <div key={item.id} className="group/row py-2.5 border-b border-border/40 last:border-0 flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
@@ -380,7 +392,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
                             </p>
                           )}
                         </div>
-                        {!item.cancelled && (
+                        {!item.cancelled && onEdit && (
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-primary hover:bg-primary/10 -mt-1" onClick={() => onEdit("embroidery",[item],"item")} aria-label="Edit embroidery"><PencilSimple size={12} aria-hidden="true"/></Button>
                         )}
                       </div>
@@ -392,7 +404,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
               {/* Add-on */}
               {safeGroup.totals.addon > 0 && (
                 <SectionAccordion icon={Tag} label="Add-on" amount={safeGroup.totals.addon}
-                  onEdit={() => onEdit("addon", safeGroup.items, "order")}>
+                  onEdit={onEdit ? () => onEdit("addon", safeGroup.items, "order") : undefined}>
                   {safeGroup.items.filter(i => i.addon_amount > 0).map(item => (
                     <div key={item.id} className="group/row py-2.5 border-b border-border/40 last:border-0 flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
@@ -408,7 +420,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
                             </p>
                           )}
                         </div>
-                        {!item.cancelled && (
+                        {!item.cancelled && onEdit && (
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-primary hover:bg-primary/10 -mt-1" onClick={() => onEdit("addon",[item],"item")} aria-label="Edit add-on"><PencilSimple size={12} aria-hidden="true"/></Button>
                         )}
                       </div>
@@ -419,7 +431,7 @@ function OrderWiseView({ selectedGroups, advances, onEdit, onCancelItem, onDelet
 
               {/* Advances */}
               <SectionAccordion icon={Wallet} label="Advances" amount={totalAdvance}
-                onEdit={() => onEdit("advances", safeGroup.items, "order")}>
+                onEdit={onEdit ? () => onEdit("advances", safeGroup.items, "order") : undefined}>
                 {refAdvances.length === 0
                   ? <p className="text-[11px] text-muted-foreground text-center py-4 font-medium italic">No advances recorded</p>
                   : refAdvances.map(adv => (
@@ -633,7 +645,7 @@ export default function OrderDetailPane({ selectedGroups = [], advances = [], on
       />
 
       {/* Pay button */}
-      {selectedGroups.some(g => Array.isArray(g.items) ? !g.items.every(i => i.cancelled) : false) && (
+      {onPay && selectedGroups.some(g => Array.isArray(g.items) ? !g.items.every(i => i.cancelled) : false) && (
         <div className="flex-shrink-0 p-5 bg-background border-t border-border/50 shadow-[0_-8px_30px_rgb(0,0,0,0.04)]">
           <Button 
             onClick={onPay}
