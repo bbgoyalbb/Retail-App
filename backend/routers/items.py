@@ -246,22 +246,33 @@ async def search_items(
 
     query = {"$and": filters} if len(filters) > 1 else (filters[0] if filters else {})
 
+    # Orders are the unit of display: first find which refs have at least one
+    # matching item, then return ALL non-cancelled items of those refs so a
+    # search never produces partial orders.
+    matched_refs = await db.items.distinct("ref", query)
+    matched_refs = sorted({r for r in matched_refs if r})
+    total = len(matched_refs)
+
+    if limit == 0:
+        page_refs = matched_refs
+    else:
+        page_refs = matched_refs[skip : skip + limit]
+
     # When filtering by date range, sort ascending to show earliest dates first
     # Otherwise, sort descending to show most recent first
     sort_order = 1 if date_from else -1
-    # Handle limit: 0 as "no limit" (fetch all matching items)
-    if limit == 0:
-        # Fetch all matching items without limit
-        items = await db.items.find(query).sort("date", sort_order).to_list(length=None)
+    if page_refs:
+        items = await db.items.find(
+            {"ref": {"$in": page_refs}, "cancelled": {"$ne": True}}
+        ).sort([("date", sort_order), ("_id", 1)]).to_list(length=None)
     else:
-        items = await db.items.find(query).sort("date", sort_order).skip(skip).limit(limit).to_list(length=limit)
+        items = []
     for item in items:
         item["payment_status"] = determine_payment_status(item.get("fabric_pending", 0), item.get("fabric_received", 0))
         # Extract creation timestamp from ObjectId
         if item.get("_id"):
             item["created_at"] = item["_id"].generation_time.isoformat()
         item.pop("_id", None)
-    total = await db.items.count_documents(query)
     return {"items": items, "total": total}
 
 # ==========================================
