@@ -122,7 +122,10 @@ export function TailoringConfigurator({
           item_id: original._original_item_id || original.item_id,
           splits: splits.map(s => ({
             article_type: s.article_type || original.article_type,
-            qty: parseFloat(s.qty) || 0
+            qty: parseFloat(s.qty) || 0,
+            // Carry the original item's embroidery requirement to every piece —
+            // omitting it makes the backend default each split to "Not Required".
+            embroidery_status: original.embroidery_status || "Not Required"
           }))
         });
         

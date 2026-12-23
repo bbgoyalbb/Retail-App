@@ -7,7 +7,7 @@ import {
   invalidateAdvancesCache, invalidateCustomersCache, getSettings, searchItems, getCustomers, getPublicSettings,
   getInvoiceUrl,
 } from "@/api";
-import { fmt } from "@/lib/fmt";
+import { fmt, todayLocalISO } from "@/lib/fmt";
 import { DatePickerInput } from "@/components/DatePickerInput";
 import {
   PencilSimple, Trash, X, Printer, CaretRight, Check, Plus,
@@ -442,8 +442,10 @@ export default function ItemsManager() {
     if (searchDateTo) params.date_to = searchDateTo;
     if (searchStatus !== "All") params.status = searchStatus;
     if (searchPayment !== "All") params.payment_status = searchPayment;
-    if (searchMinAmt) params.min_amount = parseFloat(searchMinAmt);
-    if (searchMaxAmt) params.max_amount = parseFloat(searchMaxAmt);
+    const minAmt = searchMinAmt ? parseFloat(searchMinAmt) : NaN;
+    const maxAmt = searchMaxAmt ? parseFloat(searchMaxAmt) : NaN;
+    if (!isNaN(minAmt)) params.min_amount = minAmt;
+    if (!isNaN(maxAmt)) params.max_amount = maxAmt;
 
     try {
       const res = await searchItems(params);
@@ -708,6 +710,7 @@ export default function ItemsManager() {
   };
 
   const handleFieldChange = (itemId, key, value) => {
+    if (key === "discount") value = Math.min(100, Math.max(0, parseFloat(value) || 0));
     setEditData(prev => {
       const u = { ...prev, [itemId]: { ...prev[itemId], [key]: value } };
       const it = u[itemId];
@@ -731,22 +734,22 @@ export default function ItemsManager() {
       if (["addon_amount","addon_received"].includes(key) && key !== "addon_pending")
         it.addon_pending = computePending(parseFloat(it.addon_amount)||0, parseFloat(it.addon_received)||0);
       if (key === "labour_paid" && value === "Yes" && !it.labour_pay_date)
-        it.labour_pay_date = new Date().toISOString().split("T")[0];
+        it.labour_pay_date = todayLocalISO();
       if (key === "emb_labour_paid" && value === "Yes" && !it.emb_labour_date)
-        it.emb_labour_date = new Date().toISOString().split("T")[0];
+        it.emb_labour_date = todayLocalISO();
       return u;
     });
   };
 
   const handleAdvChange    = (id, k, v) => setAdvanceData(p => ({ ...p, [id]: { ...p[id], [k]: v } }));
   const handleNewAdvChange = (idx, k, v) => setNewAdvances(p => { const u=[...p]; u[idx]={...u[idx],[k]:v}; return u; });
-  const addNewAdvance      = () => setNewAdvances(p => [...p, { id: `new_${Date.now()}`, date: new Date().toISOString().split("T")[0], name: editItems[0]?.name||"", ref: editItems[0]?.ref||"", amount: 0, mode: "Cash", tally: false }]);
+  const addNewAdvance      = () => setNewAdvances(p => [...p, { id: `new_${Date.now()}`, date: todayLocalISO(), name: editItems[0]?.name||"", ref: editItems[0]?.ref||"", amount: 0, mode: "Cash", tally: false }]);
   const removeNewAdvance   = idx => setNewAdvances(p => p.filter((_,i) => i !== idx));
   const markAdvDelete      = id => { setDeletedAdvances(p=>[...p,id]); setAdvanceData(p=>{const u={...p};delete u[id];return u;}); };
 
   const addNewItem = () => {
     const tempId = `new_${Date.now()}_${Math.random().toString(36).substr(2,9)}`;
-    const ref = editItems[0]?.ref || "", name = editItems[0]?.name || "", date = editItems[0]?.date || new Date().toISOString().split("T")[0];
+    const ref = editItems[0]?.ref || "", name = editItems[0]?.name || "", date = editItems[0]?.date || todayLocalISO();
     const ni = { id:tempId, ref, name, date, barcode:"", ...ITEM_DEFAULTS };
     setEditItems(p=>[...p,ni]); setEditData(p=>({...p,[tempId]:{...ni}})); setOriginalData(p=>({...p,[tempId]:{...ni}})); setNewItemIds(p=>[...p,tempId]);
   };

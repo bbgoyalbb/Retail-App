@@ -1,15 +1,20 @@
 import React from "react";
 import { cn } from "@/lib/utils";
+import { toLocalISODate } from "@/lib/fmt";
 
-const SEARCH_DATE_PRESETS = [
-  { label: "Today",        from: new Date().toISOString().split("T")[0], to: new Date().toISOString().split("T")[0] },
-  { label: "This Week",   from: new Date(Date.now() - ((new Date().getDay()||7)-1)*86400000).toISOString().split("T")[0], to: new Date().toISOString().split("T")[0] },
-  { label: "This Month",  from: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split("T")[0], to: new Date().toISOString().split("T")[0] },
-  { label: "Last Month",  from: new Date(new Date().getFullYear(), new Date().getMonth()-1, 1).toISOString().split("T")[0], to: new Date(new Date().getFullYear(), new Date().getMonth(), 0).toISOString().split("T")[0] },
-  { label: "Last 90 Days",from: new Date(Date.now() - 89*86400000).toISOString().split("T")[0], to: new Date().toISOString().split("T")[0] },
-];
+const getSearchDatePresets = () => {
+  const today = new Date();
+  return [
+    { label: "Today",        from: toLocalISODate(today), to: toLocalISODate(today) },
+    { label: "This Week",   from: toLocalISODate(new Date(Date.now() - ((today.getDay()||7)-1)*86400000)), to: toLocalISODate(today) },
+    { label: "This Month",  from: toLocalISODate(new Date(today.getFullYear(), today.getMonth(), 1)), to: toLocalISODate(today) },
+    { label: "Last Month",  from: toLocalISODate(new Date(today.getFullYear(), today.getMonth()-1, 1)), to: toLocalISODate(new Date(today.getFullYear(), today.getMonth(), 0)) },
+    { label: "Last 90 Days",from: toLocalISODate(new Date(Date.now() - 89*86400000)), to: toLocalISODate(today) },
+  ];
+};
 
 export default function DatePresets({ searchDateFrom, searchDateTo, setSearchDateFrom, setSearchDateTo }) {
+  const SEARCH_DATE_PRESETS = getSearchDatePresets();
   return (
     <div className="flex flex-wrap gap-1.5">
       {SEARCH_DATE_PRESETS.map(p => (

@@ -67,7 +67,7 @@ async def assign_tailoring(req: TailoringOrderRequest, db: AsyncIOMotorDatabase 
             tail_amt, labour_amt = TAILORING_RATES.get(article_type, (0, 0))
 
         existing_item = item_map.get(item_id, {})
-        existing_tail_received = float(existing_item.get("tailoring_received", 0))
+        existing_tail_received = float(existing_item.get("tailoring_received") or 0)
         existing_tail_mode = existing_item.get("tailoring_pay_mode", "Pending")
         tail_pending = round(tail_amt - existing_tail_received, 2)
         tail_mode = existing_tail_mode if str(existing_tail_mode).startswith("Settled") else ("Pending" if existing_tail_received <= 0 else existing_tail_mode)
@@ -104,9 +104,18 @@ async def split_and_assign(req: SplitTailoringRequest, db: AsyncIOMotorDatabase 
     settings = merge_settings(stored_settings)
     tailoring_rates = settings.get("tailoring_rates", {})
 
-    original_qty = item.get("qty", 0)
-    original_price = item.get("price", 0)
-    original_discount = item.get("discount", 0)
+    original_qty = item.get("qty") or 0
+    original_price = item.get("price") or 0
+    original_discount = item.get("discount") or 0
+
+    # Split quantities must account for the full original qty — the frontend
+    # enforces this, but guard the API too so direct calls can't corrupt totals.
+    split_qty_total = sum(s.qty or 0 for s in req.splits)
+    if abs(split_qty_total - original_qty) > 0.01:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Split quantities ({split_qty_total}) must equal original qty ({original_qty})"
+        )
 
     first_update = None
     new_docs = []
@@ -125,7 +134,7 @@ async def split_and_assign(req: SplitTailoringRequest, db: AsyncIOMotorDatabase 
         is_fabric_settled = orig_fabric_mode.startswith("Settled")
 
         if idx == 0:
-            existing_tail_received = float(item.get("tailoring_received", 0))
+            existing_tail_received = float(item.get("tailoring_received") or 0)
             existing_tail_mode = item.get("tailoring_pay_mode", "Pending")
             tail_pending = round(tail_amt - existing_tail_received, 2)
             tail_mode = existing_tail_mode if str(existing_tail_mode).startswith("Settled") else ("Pending" if existing_tail_received <= 0 else existing_tail_mode)

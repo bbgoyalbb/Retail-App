@@ -72,7 +72,9 @@ async def update_item(item_id: str, req: ItemUpdateRequest, db: AsyncIOMotorData
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    update_fields = {f: v for f, v in req.model_dump(exclude_unset=True).items()}
+    # exclude_none: explicit nulls are treated as "no change" — stored fields
+    # must stay numeric/string since reads (invoice, aggregations) expect them.
+    update_fields = {f: v for f, v in req.model_dump(exclude_unset=True, exclude_none=True).items()}
 
     # Recalculate fabric_amount and fabric_pending if price/qty/discount changed
     # Skip recalculation for cancelled items — their amounts are intentionally zeroed.
@@ -85,7 +87,7 @@ async def update_item(item_id: str, req: ItemUpdateRequest, db: AsyncIOMotorData
         fabric_received = update_fields.get("fabric_received", item.get("fabric_received", 0))
         new_pending = round_money(new_fabric_amount - (fabric_received or 0))
         update_fields["fabric_pending"] = new_pending
-        raw_mode = item.get("fabric_pay_mode", "")
+        raw_mode = item.get("fabric_pay_mode") or ""
         clean_modes = [m.strip() for m in raw_mode.replace("Settled - ", "").replace("Settled", "").split(",") if m.strip() and m.strip() != "N/A"]
         update_fields["fabric_pay_mode"] = build_payment_mode_label(
             clean_modes or ["Cash"], new_pending, fabric_received or 0

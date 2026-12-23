@@ -42,7 +42,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
 
     s = merge_settings(stored_settings)
 
-    GST_RATE = float(s.get("gst_rate", DEFAULT_SETTINGS["gst_rate"]))
+    GST_RATE = float(s.get("gst_rate") or DEFAULT_SETTINGS["gst_rate"])
     firm_name    = html_mod.escape(str(s.get("firm_name",    DEFAULT_SETTINGS["firm_name"])))
     firm_address = html_mod.escape(str(s.get("firm_address", DEFAULT_SETTINGS["firm_address"])))
     firm_phones  = html_mod.escape(str(s.get("firm_phones",  DEFAULT_SETTINGS["firm_phones"])))
@@ -91,10 +91,10 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
     latest_pay_date = max(pay_dates) if pay_dates else order_date
 
     # Settlement status — only unsettled (pay_mode not starting with "Settled") sections contribute
-    total_pending = sum(float(i.get("fabric_pending", 0)) for i in items if not str(i.get("fabric_pay_mode", "")).startswith("Settled"))
-    total_pending += sum(float(i.get("tailoring_pending", 0)) for i in items if not str(i.get("tailoring_pay_mode", "")).startswith("Settled"))
-    total_pending += sum(float(i.get("embroidery_pending", 0)) for i in items if not str(i.get("embroidery_pay_mode", "")).startswith("Settled"))
-    total_pending += sum(float(i.get("addon_pending", 0)) for i in items if not str(i.get("addon_pay_mode", "")).startswith("Settled"))
+    total_pending = sum(float(i.get("fabric_pending") or 0) for i in items if not str(i.get("fabric_pay_mode", "")).startswith("Settled"))
+    total_pending += sum(float(i.get("tailoring_pending") or 0) for i in items if not str(i.get("tailoring_pay_mode", "")).startswith("Settled"))
+    total_pending += sum(float(i.get("embroidery_pending") or 0) for i in items if not str(i.get("embroidery_pay_mode", "")).startswith("Settled"))
+    total_pending += sum(float(i.get("addon_pending") or 0) for i in items if not str(i.get("addon_pay_mode", "")).startswith("Settled"))
     is_settled = abs(total_pending) < 0.005
 
     def fmt(n):
@@ -107,7 +107,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
     items_html = ""
     fab_total = 0
     for item in items:
-        amt = float(item.get("fabric_amount", 0))
+        amt = float(item.get("fabric_amount") or 0)
         fab_total += amt
         badges = []
         if item.get("tailoring_status") not in ("N/A", None, "", "Not Required"):
@@ -123,9 +123,9 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
             <div class="item-barcode">{html_mod.escape(str(item.get("barcode", "N/A")))}</div>
             {badges_html}
           </td>
-          <td>{float(item.get("qty", 0)):.2f}</td>
+          <td>{float(item.get("qty") or 0):.2f}</td>
           <td>₹{fmt(item.get("price", 0))}</td>
-          <td>{float(item.get("discount", 0)):.0f}%</td>
+          <td>{float(item.get("discount") or 0):.0f}%</td>
           <td>₹{fmt(amt)}</td>
         </tr>"""
 
@@ -156,24 +156,24 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
         </div>"""
 
     # ---- Totals ----
-    grand_total = sum(float(i.get("fabric_amount", 0)) + float(i.get("tailoring_amount", 0)) +
-                     float(i.get("embroidery_amount", 0)) + float(i.get("addon_amount", 0)) for i in items)
+    grand_total = sum(float(i.get("fabric_amount") or 0) + float(i.get("tailoring_amount") or 0) +
+                     float(i.get("embroidery_amount") or 0) + float(i.get("addon_amount") or 0) for i in items)
     # Correct received = sum of all actual received fields (not derived from pending)
     total_received = sum(
-        float(i.get("fabric_received", 0)) + float(i.get("tailoring_received", 0)) +
-        float(i.get("embroidery_received", 0)) + float(i.get("addon_received", 0))
+        float(i.get("fabric_received") or 0) + float(i.get("tailoring_received") or 0) +
+        float(i.get("embroidery_received") or 0) + float(i.get("addon_received") or 0)
         for i in items
     )
-    adv_total = sum(float(a.get("amount", 0)) for a in advances)
+    adv_total = sum(float(a.get("amount") or 0) for a in advances)
     
     balance_status = "Fully Paid ✓" if is_settled else f"Balance Due: ₹{fmt(total_pending)}"
     status_dot = "●" if is_settled else "○"
     status_color = "#111111"
 
     # Pre-calculate section totals for thermal format summary
-    tail_amt_total = sum(float(i.get("tailoring_amount", 0)) for i in items)
-    emb_amt_total = sum(float(i.get("embroidery_amount", 0)) for i in items)
-    ao_amt_total = sum(float(i.get("addon_amount", 0)) for i in items)
+    tail_amt_total = sum(float(i.get("tailoring_amount") or 0) for i in items)
+    emb_amt_total = sum(float(i.get("embroidery_amount") or 0) for i in items)
+    ao_amt_total = sum(float(i.get("addon_amount") or 0) for i in items)
     grand_total_calc = grand_total  # Use the already-calculated grand total
 
     # ---- Payment details calculation (needed for all formats except thermal) ----
@@ -190,10 +190,10 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
         bal_cls    = "bal-ok" if is_settled_sec else ("bal-due" if bal != 0 else "")
         return f'<tr><td>{label}</td><td class="r">₹{fmt(amt)}</td><td class="r">{rcvd_str}</td><td class="r">{date_str}</td><td>{mode_str}</td><td class="r {bal_cls}">{bal_str}</td></tr>'
 
-    fabric_rcvd = sum(float(i.get("fabric_received", 0)) for i in items)
-    tail_rcvd   = sum(float(i.get("tailoring_received", 0)) for i in items)
-    emb_rcvd    = sum(float(i.get("embroidery_received", 0)) for i in items)
-    ao_rcvd     = sum(float(i.get("addon_received", 0)) for i in items)
+    fabric_rcvd = sum(float(i.get("fabric_received") or 0) for i in items)
+    tail_rcvd   = sum(float(i.get("tailoring_received") or 0) for i in items)
+    emb_rcvd    = sum(float(i.get("embroidery_received") or 0) for i in items)
+    ao_rcvd     = sum(float(i.get("addon_received") or 0) for i in items)
 
     # Use first settled item's pay mode/date for section-level display
     def _first_settled(item_list, mode_field, date_field):
@@ -211,12 +211,12 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
     emb_pay_mode,    emb_pay_date    = _first_settled(items, "embroidery_pay_mode", "embroidery_pay_date")
     ao_pay_mode,     ao_pay_date     = _first_settled(items, "addon_pay_mode", "addon_pay_date")
 
-    fabric_pend  = sum(float(i.get("fabric_pending", 0)) for i in items)
-    tail_pend    = sum(float(i.get("tailoring_pending", 0)) for i in items)
-    emb_pend     = sum(float(i.get("embroidery_pending", 0)) for i in items)
-    ao_pend      = sum(float(i.get("addon_pending", 0)) for i in items)
+    fabric_pend  = sum(float(i.get("fabric_pending") or 0) for i in items)
+    tail_pend    = sum(float(i.get("tailoring_pending") or 0) for i in items)
+    emb_pend     = sum(float(i.get("embroidery_pending") or 0) for i in items)
+    ao_pend      = sum(float(i.get("addon_pending") or 0) for i in items)
 
-    fabric_amt_db = sum(float(i.get("fabric_amount", 0)) for i in items)
+    fabric_amt_db = sum(float(i.get("fabric_amount") or 0) for i in items)
 
     pay_rows_html = ""
     pay_rows_html += pay_row("Fabric",     fabric_amt_db,  fabric_rcvd, fabric_pay_date, fabric_pay_mode, fabric_pay_mode)
@@ -232,7 +232,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
         # Group advances by ref and amount to identify cancelled pairs
         advance_groups = {}
         for a in advances:
-            amt_a = float(a.get("amount", 0))
+            amt_a = float(a.get("amount") or 0)
             if amt_a == 0:
                 continue
             ref = a.get("ref", "")
@@ -258,7 +258,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
                 filtered_advances.extend(group["negative"][pos_count:])
 
         for a in filtered_advances:
-            amt_a = float(a.get("amount", 0))
+            amt_a = float(a.get("amount") or 0)
             if amt_a == 0:
                 continue
             adv_date = a.get("date", "—") or "—"
@@ -268,7 +268,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
 
     total_rcvd_all = fabric_rcvd + tail_rcvd + emb_rcvd + ao_rcvd
     # Calculate net advance from filtered advances
-    net_advance_total = sum(float(a.get("amount", 0)) for a in filtered_advances)
+    net_advance_total = sum(float(a.get("amount") or 0) for a in filtered_advances)
     # Subtotal balance: sum only unsettled sections, then subtract net advance credit
     unsettled_pending = 0.0
     all_settled = True
@@ -302,7 +302,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
         thermal_items = ""
         for item in items:
             # Fabric line
-            fab_amt = float(item.get("fabric_amount", 0))
+            fab_amt = float(item.get("fabric_amount") or 0)
             thermal_items += f"""
             <div style="border-bottom:1px dashed #D6D1C4;padding:4px 0;">
               <div style="font-size:10px;">{html_mod.escape(str(item.get('barcode','N/A'))[:20])}</div>
@@ -311,7 +311,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
                 <span>₹{fmt(fab_amt)}</span>
               </div>"""
             # Tailoring charge (if any)
-            tail_amt = float(item.get("tailoring_amount", 0))
+            tail_amt = float(item.get("tailoring_amount") or 0)
             if tail_amt != 0:
                 art_type = html_mod.escape(str(item.get('article_type','Tailoring'))[:12])
                 thermal_items += f"""
@@ -320,7 +320,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
                 <span>₹{fmt(tail_amt)}</span>
               </div>"""
             # Embroidery charge (if any)
-            emb_amt = float(item.get("embroidery_amount", 0))
+            emb_amt = float(item.get("embroidery_amount") or 0)
             if emb_amt != 0:
                 thermal_items += f"""
               <div style="display:flex;justify-content:space-between;font-size:9px;color:#555;padding-left:8px;">
@@ -328,7 +328,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
                 <span>₹{fmt(emb_amt)}</span>
               </div>"""
             # Add-ons (if any)
-            addon_amt = float(item.get("addon_amount", 0))
+            addon_amt = float(item.get("addon_amount") or 0)
             if addon_amt != 0:
                 addon_desc = html_mod.escape(str(item.get('addon_desc','Add-ons'))[:15])
                 thermal_items += f"""
@@ -393,10 +393,10 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
         for item in items:
             barcode = html_mod.escape(str(item.get("barcode", "N/A")))
             article_type = html_mod.escape(str(item.get("article_type", "—") or "—"))
-            fab_amt = float(item.get("fabric_amount", 0))
-            tail_amt = float(item.get("tailoring_amount", 0))
-            emb_amt = float(item.get("embroidery_amount", 0))
-            ao_amt = float(item.get("addon_amount", 0))
+            fab_amt = float(item.get("fabric_amount") or 0)
+            tail_amt = float(item.get("tailoring_amount") or 0)
+            emb_amt = float(item.get("embroidery_amount") or 0)
+            ao_amt = float(item.get("addon_amount") or 0)
             article_total = fab_amt + tail_amt + emb_amt + ao_amt
 
             # Only show non-zero amounts
@@ -417,10 +417,10 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
             </tr>"""
 
         # Calculate section totals for article-wise format
-        total_fabric = sum(float(i.get("fabric_amount", 0)) for i in items)
-        total_tailoring = sum(float(i.get("tailoring_amount", 0)) for i in items)
-        total_embroidery = sum(float(i.get("embroidery_amount", 0)) for i in items)
-        total_addon = sum(float(i.get("addon_amount", 0)) for i in items)
+        total_fabric = sum(float(i.get("fabric_amount") or 0) for i in items)
+        total_tailoring = sum(float(i.get("tailoring_amount") or 0) for i in items)
+        total_embroidery = sum(float(i.get("embroidery_amount") or 0) for i in items)
+        total_addon = sum(float(i.get("addon_amount") or 0) for i in items)
 
         # Recalculate grand total for article-wise format
         grand_total_calc = total_fabric + total_tailoring + total_embroidery + total_addon
@@ -757,10 +757,10 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
         customer_totals = {}
         for item in items:
             customer = item.get("name", "N/A")
-            fab_amt = float(item.get("fabric_amount", 0))
-            tail_amt = float(item.get("tailoring_amount", 0))
-            emb_amt = float(item.get("embroidery_amount", 0))
-            ao_amt = float(item.get("addon_amount", 0))
+            fab_amt = float(item.get("fabric_amount") or 0)
+            tail_amt = float(item.get("tailoring_amount") or 0)
+            emb_amt = float(item.get("embroidery_amount") or 0)
+            ao_amt = float(item.get("addon_amount") or 0)
             item_total = fab_amt + tail_amt + emb_amt + ao_amt
             if customer not in customer_totals:
                 customer_totals[customer] = 0.0
@@ -799,10 +799,10 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
                 group_total = 0.0
                 article_types = []
                 for item in group_items:
-                    fab_amt = float(item.get("fabric_amount", 0))
-                    tail_amt = float(item.get("tailoring_amount", 0))
-                    emb_amt = float(item.get("embroidery_amount", 0))
-                    ao_amt = float(item.get("addon_amount", 0))
+                    fab_amt = float(item.get("fabric_amount") or 0)
+                    tail_amt = float(item.get("tailoring_amount") or 0)
+                    emb_amt = float(item.get("embroidery_amount") or 0)
+                    ao_amt = float(item.get("addon_amount") or 0)
                     group_total += fab_amt + tail_amt + emb_amt + ao_amt
 
                     art_type = item.get("article_type", "—") or "—"
@@ -822,10 +822,10 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
             for item in customer_data["ungrouped"]:
                 barcode = html_mod.escape(str(item.get("barcode", "N/A")))
                 article_type = html_mod.escape(str(item.get("article_type", "—") or "—"))
-                fab_amt = float(item.get("fabric_amount", 0))
-                tail_amt = float(item.get("tailoring_amount", 0))
-                emb_amt = float(item.get("embroidery_amount", 0))
-                ao_amt = float(item.get("addon_amount", 0))
+                fab_amt = float(item.get("fabric_amount") or 0)
+                tail_amt = float(item.get("tailoring_amount") or 0)
+                emb_amt = float(item.get("embroidery_amount") or 0)
+                ao_amt = float(item.get("addon_amount") or 0)
                 article_total = fab_amt + tail_amt + emb_amt + ao_amt
 
                 article_rows += f"""
@@ -849,8 +849,8 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
 
         # Calculate grand total
         grand_total_calc = sum(
-            float(i.get("fabric_amount", 0)) + float(i.get("tailoring_amount", 0)) +
-            float(i.get("embroidery_amount", 0)) + float(i.get("addon_amount", 0))
+            float(i.get("fabric_amount") or 0) + float(i.get("tailoring_amount") or 0) +
+            float(i.get("embroidery_amount") or 0) + float(i.get("addon_amount") or 0)
             for i in items
         )
 
@@ -1156,11 +1156,11 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
         sub_base = sub_disc = sub_gst = sub_amt = 0.0
         rows = ""
         for item in items_list:
-            amt = float(item.get(amt_field, 0))
+            amt = float(item.get(amt_field) or 0)
             if section_label == "Fabric":
-                price = float(item.get("price", 0))
-                qty   = float(item.get("qty", 0))
-                disc_pct = float(item.get("discount", 0))
+                price = float(item.get("price") or 0)
+                qty   = float(item.get("qty") or 0)
+                disc_pct = float(item.get("discount") or 0)
                 base_pre_disc = price * qty
                 disc_amt = base_pre_disc * disc_pct / 100
                 total_with_gst = base_pre_disc - disc_amt  # original total = amt stored in DB
@@ -1170,7 +1170,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
                 desc = f'<div class="sec-barcode">{html_mod.escape(str(item.get("barcode","N/A")))}</div>'
                 cols = [desc, f"{qty:.2f}", f"₹{fmt(price)}", f"{disc_pct:.0f}%", disc_str, f"₹{fmt(base)}", f"₹{fmt(gst)}", f"₹{fmt(amt)}"]
             elif section_label == "Tailoring":
-                tail_amt = float(item.get("tailoring_amount", 0))
+                tail_amt = float(item.get("tailoring_amount") or 0)
                 gst = 0.0
                 base = tail_amt
                 article  = html_mod.escape(str(item.get("article_type",  "—") or "—"))
@@ -1179,13 +1179,13 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
                 desc = f'<div class="sec-barcode">{html_mod.escape(str(item.get("barcode","N/A")))}</div><div class="sec-sub">{article}</div>'
                 cols = [desc, order_no, delivery, f"₹{fmt(tail_amt)}"]
             elif section_label == "Embroidery":
-                emb_amt = float(item.get("embroidery_amount", 0))
+                emb_amt = float(item.get("embroidery_amount") or 0)
                 gst = 0.0
                 base = emb_amt
                 desc = f'<div class="sec-barcode">{html_mod.escape(str(item.get("barcode","N/A")))}</div>'
                 cols = [desc, f"₹{fmt(emb_amt)}"]
             elif section_label == "Add-on":
-                ao_amt = float(item.get("addon_amount", 0))
+                ao_amt = float(item.get("addon_amount") or 0)
                 gst = 0.0
                 base = ao_amt
                 desc = f'<div class="sec-barcode">{html_mod.escape(str(item.get("addon_desc","Add-on")))}</div>'
@@ -1258,11 +1258,11 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
     # Fabric items
     fabric_items = items
     # Tailoring items (only those with a real tailoring amount)
-    tail_items = [x for x in items if float(x.get("tailoring_amount", 0)) != 0]
+    tail_items = [x for x in items if float(x.get("tailoring_amount") or 0) != 0]
     # Embroidery items
-    emb_items = [x for x in items if float(x.get("embroidery_amount", 0)) != 0]
+    emb_items = [x for x in items if float(x.get("embroidery_amount") or 0) != 0]
     # Add-on items
-    ao_items = [x for x in items if float(x.get("addon_amount", 0)) != 0]
+    ao_items = [x for x in items if float(x.get("addon_amount") or 0) != 0]
 
     fab_block, fab_gst, fab_amt = make_section("Fabric", fabric_items, "fabric_amount")
     tail_block, tail_gst, tail_amt_total = make_section("Tailoring", tail_items, "tailoring_amount")
@@ -1270,7 +1270,7 @@ async def generate_invoice(request: Request, db: AsyncIOMotorDatabase = Depends(
     ao_block, ao_gst, ao_amt_total = make_section("Add-on", ao_items, "addon_amount")
 
     # Use raw DB fabric_amount for totals to avoid GST back-calc rounding drift
-    fabric_amt_db = sum(float(i.get("fabric_amount", 0)) for i in items)
+    fabric_amt_db = sum(float(i.get("fabric_amount") or 0) for i in items)
 
     # Grand total
     grand_total_calc = fabric_amt_db + tail_amt_total + emb_amt_total + ao_amt_total

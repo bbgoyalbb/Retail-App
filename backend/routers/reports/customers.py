@@ -29,12 +29,14 @@ async def get_customer_report(db: AsyncIOMotorDatabase = Depends(get_db), date_f
         {"$group": {
             "_id": "$name",
             "total_fabric": {"$sum": "$fabric_amount"},
-            "total_received": {"$sum": {"$add": ["$fabric_received", "$tailoring_received", "$embroidery_received", "$addon_received"]}},
+            "total_received": {"$sum": {"$add": [
+                {"$ifNull": ["$fabric_received", 0]}, {"$ifNull": ["$tailoring_received", 0]},
+                {"$ifNull": ["$embroidery_received", 0]}, {"$ifNull": ["$addon_received", 0]}]}},
             "total_pending_raw": {"$sum": {"$add": [
-                {"$cond": [{"$not": [{"$regexMatch": {"input": {"$ifNull": ["$fabric_pay_mode",     ""]}, "regex": "^Settled"}}]}, "$fabric_pending",     0]},
-                {"$cond": [{"$not": [{"$regexMatch": {"input": {"$ifNull": ["$tailoring_pay_mode",  ""]}, "regex": "^Settled"}}]}, "$tailoring_pending",  0]},
-                {"$cond": [{"$not": [{"$regexMatch": {"input": {"$ifNull": ["$embroidery_pay_mode", ""]}, "regex": "^Settled"}}]}, "$embroidery_pending", 0]},
-                {"$cond": [{"$not": [{"$regexMatch": {"input": {"$ifNull": ["$addon_pay_mode",      ""]}, "regex": "^Settled"}}]}, "$addon_pending",      0]},
+                {"$cond": [{"$not": [{"$regexMatch": {"input": {"$ifNull": ["$fabric_pay_mode",     ""]}, "regex": "^Settled"}}]}, {"$ifNull": ["$fabric_pending",     0]},     0]},
+                {"$cond": [{"$not": [{"$regexMatch": {"input": {"$ifNull": ["$tailoring_pay_mode",  ""]}, "regex": "^Settled"}}]}, {"$ifNull": ["$tailoring_pending",  0]},  0]},
+                {"$cond": [{"$not": [{"$regexMatch": {"input": {"$ifNull": ["$embroidery_pay_mode", ""]}, "regex": "^Settled"}}]}, {"$ifNull": ["$embroidery_pending", 0]}, 0]},
+                {"$cond": [{"$not": [{"$regexMatch": {"input": {"$ifNull": ["$addon_pay_mode",      ""]}, "regex": "^Settled"}}]}, {"$ifNull": ["$addon_pending",      0]}, 0]},
             ]}},
             "total_tailoring": {"$sum": "$tailoring_amount"},
             "items_count": {"$sum": 1},

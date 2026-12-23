@@ -122,7 +122,7 @@ export function AddOnConfigurator({
         item_id: a._original_item_id || a.item_id,
         addons: a.addons.map(x => ({
           name: x.name,
-          price: parseFloat(x.price)
+          price: parseFloat(x.price) || 0
         }))
       }));
       

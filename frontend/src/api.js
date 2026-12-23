@@ -10,7 +10,7 @@ export const BACKEND_URL =
   envBackendUrl ||
   `${window.location.protocol}//${window.location.hostname}:8001`;
 
-const api = axios.create({ baseURL: `${BACKEND_URL}/api` });
+const api = axios.create({ baseURL: `${BACKEND_URL}/api`, timeout: 120000 });
 
 api.interceptors.request.use(
   (config) => {
@@ -311,10 +311,10 @@ export const getSummaryReport  = (params) => _cachedReport(`sum:${JSON.stringify
 export const invalidateReportsCache = () => _reportsCache.clear();
 
 // Import / Export / Backup
-export const importExcel = (formData, mode) => api.post(`/import/excel?mode=${mode}`, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+export const importExcel = (formData, mode) => api.post(`/import/excel?mode=${mode}`, formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 });
 export const exportExcelUrl = async () => { const { data } = await createDownloadToken(); return `${BACKEND_URL}/api/export/excel?token=${encodeURIComponent(data.download_token)}`; };
 export const backupUrl = async () => { const { data } = await createDownloadToken(); return `${BACKEND_URL}/api/backup?token=${encodeURIComponent(data.download_token)}`; };
-export const restoreBackup = (formData) => api.post("/restore", formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+export const restoreBackup = (formData) => api.post("/restore", formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 });
 export const getDbStats = () => api.get("/db/stats");
 export const getDbAudit = (params) => api.get("/db/audit", { params });
 export const normalizeDbData = (params) => api.post("/db/normalize", null, { params });

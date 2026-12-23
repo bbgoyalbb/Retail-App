@@ -327,10 +327,17 @@ async def list_users(
 
 @router.put("/auth/users/{username}")
 async def update_user(username: str, data: UserUpdateRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    username = username.lower().strip()
     if current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admins can update users")
     if username == "admin" and current_user["username"] != "admin":
         raise HTTPException(status_code=403, detail="Cannot modify the admin account")
+    # Prevent self-lockout: an admin cannot demote or deactivate their own account
+    if username == current_user["username"] and (
+        ("role" in data.model_fields_set and data.role != "admin") or
+        ("is_active" in data.model_fields_set and data.is_active is False)
+    ):
+        raise HTTPException(status_code=400, detail="Cannot remove your own admin access")
     # Convert Pydantic model to dict, excluding unset fields
     update_data = data.model_dump(exclude_unset=True)
     update = {}
@@ -356,6 +363,7 @@ async def update_user(username: str, data: UserUpdateRequest, db: AsyncIOMotorDa
 
 @router.delete("/auth/users/{username}")
 async def delete_user(username: str, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    username = username.lower().strip()
     if current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admins can delete users")
     if username == current_user["username"]:

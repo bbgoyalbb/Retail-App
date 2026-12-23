@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { getDaybook, getDaybookDates, tallyEntries, invalidateDaybookPendingCache, invalidateDaybookDatesCache, getItems, getAdvances, invalidateItemsCache, invalidateAdvancesCache } from "@/api";
 import { dataEvents } from "@/lib/dataEvents";
-import { fmt } from "@/lib/fmt";
+import { fmt, todayLocalISO } from "@/lib/fmt";
 import { buildGrouped } from "@/lib/groupedOrders";
 import OrderDetailPane from "@/components/OrderDetailPane";
 import SettlementPanel from "@/components/SettlementPanel";
@@ -542,10 +542,9 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
   );
 }
 
-const todayStr = new Date().toISOString().split("T")[0];
-
 export default function Daybook() {
   const { toast } = useToast();
+  const todayStr = todayLocalISO();
   const [dateFilter, setDateFilter] = useState("All");
   const [refFilter,  setRefFilter]  = useState("All");
   const [nameFilter, setNameFilter] = useState("All");

@@ -26,11 +26,11 @@ async def add_addons(req: AddOnRequest, db: AsyncIOMotorDatabase = Depends(get_d
     if item.get("cancelled"):
         raise HTTPException(status_code=400, detail="Cannot modify a cancelled item")
 
-    addon_names = [f"{addon['name']}({addon['price']})" for addon in req.addons]
-    new_total = sum(float(addon['price']) for addon in req.addons) if req.addons else 0.0
+    addon_names = [f"{addon.get('name', '')}({addon.get('price') or 0})" for addon in req.addons]
+    new_total = sum(float(addon.get('price') or 0) for addon in req.addons) if req.addons else 0.0
     new_desc = ", ".join(addon_names) if addon_names else "N/A"
 
-    existing_received = float(item.get("addon_received", 0))
+    existing_received = float(item.get("addon_received") or 0)
     new_pending = 0.0 if not req.addons else round(new_total - existing_received, 2)
     new_mode = "N/A" if not req.addons else item.get("addon_pay_mode", "Pending")
     if req.addons:
@@ -150,7 +150,7 @@ async def move_jobwork_back(req: MoveBackRequest, db: AsyncIOMotorDatabase = Dep
 
 @router.post("/jobwork/move-emb")
 async def move_embroidery(req: EmbMoveRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
-    needs_amounts = req.emb_customer_amount is not None and req.emb_customer_amount > 0
+    needs_amounts = req.emb_customer_amount is not None and req.emb_customer_amount != 0
     if needs_amounts:
         # Batch-fetch all items once instead of one find_one per item
         existing_items = await db.items.find(
@@ -164,7 +164,7 @@ async def move_embroidery(req: EmbMoveRequest, db: AsyncIOMotorDatabase = Depend
             update_fields["emb_labour_amount"] = req.emb_labour_amount
         if needs_amounts:
             existing = item_map.get(item_id, {})
-            existing_emb_received = float(existing.get("embroidery_received", 0))
+            existing_emb_received = float(existing.get("embroidery_received") or 0)
             existing_emb_mode = existing.get("embroidery_pay_mode", "Pending")
             emb_pending = round(req.emb_customer_amount - existing_emb_received, 2)
             emb_mode = existing_emb_mode if str(existing_emb_mode).startswith("Settled") else ("Pending" if existing_emb_received <= 0 else existing_emb_mode)
@@ -185,7 +185,7 @@ async def edit_embroidery(req: EmbEditRequest, db: AsyncIOMotorDatabase = Depend
         update_fields["emb_labour_amount"] = req.emb_labour_amount
     if req.emb_customer_amount is not None:
         existing_edit_item = await db.items.find_one({"id": req.item_id}, {"_id": 0})
-        existing_edit_received = float((existing_edit_item or {}).get("embroidery_received", 0))
+        existing_edit_received = float((existing_edit_item or {}).get("embroidery_received") or 0)
         existing_edit_mode = (existing_edit_item or {}).get("embroidery_pay_mode", "Pending")
         edit_pending = round(req.emb_customer_amount - existing_edit_received, 2)
         edit_mode = existing_edit_mode if str(existing_edit_mode).startswith("Settled") else ("Pending" if existing_edit_received <= 0 else existing_edit_mode)

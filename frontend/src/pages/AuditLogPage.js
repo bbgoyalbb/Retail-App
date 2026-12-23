@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { todayLocalISO } from "@/lib/fmt";
 
 const ACTION_COLORS = {
   create: "text-success bg-success/20 border-success/30",
@@ -134,7 +135,7 @@ export default function AuditLogPage() {
               const csv = [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
               const a = document.createElement("a");
               a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-              a.download = `audit-log-${new Date().toISOString().split("T")[0]}.csv`;
+              a.download = `audit-log-${todayLocalISO()}.csv`;
               a.click();
             }}
             disabled={!logs.length}

@@ -104,7 +104,9 @@ def analyze_payment_field(
     mode = item.get(mode_field, "N/A") or "N/A"
     expected_status = determine_payment_status(pending, received)
 
-    if pending < 0 or (total >= 0 and received - total > PENNY_TOLERANCE):
+    # Over-payment only applies to positive totals — on return/credit items
+    # (total < 0) a negative pending is the expected "we owe the customer" state.
+    if total >= 0 and (pending < 0 or received - total > PENNY_TOLERANCE):
         issues.append({
             "type": "overpaid",
             "category": label,

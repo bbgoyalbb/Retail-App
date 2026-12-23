@@ -70,7 +70,9 @@ async def get_order_status(
                 {"$in": ["$embroidery_status", embroidery_status_values("In Progress")]}, 1, 0]}},
             "emb_finished":        {"$sum": {"$cond": [
                 {"$in": ["$embroidery_status", embroidery_status_values("Finished")]}, 1, 0]}},
-            "order_total":         {"$sum": {"$add": ["$fabric_amount", "$tailoring_amount", "$embroidery_amount", "$addon_amount"]}},
+            "order_total":         {"$sum": {"$add": [
+                {"$ifNull": ["$fabric_amount", 0]}, {"$ifNull": ["$tailoring_amount", 0]},
+                {"$ifNull": ["$embroidery_amount", 0]}, {"$ifNull": ["$addon_amount", 0]}]}},
             "latest_bill_date":    {"$max": "$date"},
             "latest_delivery_date":{"$max": {"$cond": [{"$not": [{"$in": ["$delivery_date", ["N/A", "", None]]}]}, "$delivery_date", None]}},
         }},

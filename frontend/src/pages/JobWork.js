@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { fmt } from "@/lib/fmt";
+import { fmt, todayLocalISO } from "@/lib/fmt";
 
 function MoveDialog({ title, onConfirm, onCancel, fields, karigars }) {
   const [values, setValues] = useState({});
@@ -185,7 +185,7 @@ function StatusColumn({ title, items, color, onMove, moveLabel, onMoveBack, move
                 {selected.includes(item.id) && <CheckSquare size={14} weight="bold" className="text-white" aria-hidden="true" />}
               </div>
               <div className="flex-1 min-w-0">
-                {(() => { const today = new Date().toISOString().split("T")[0]; const isOverdue = item.delivery_date && item.delivery_date !== "N/A" && item.delivery_date < today; return isOverdue ? (
+                {(() => { const today = todayLocalISO(); const isOverdue = item.delivery_date && item.delivery_date !== "N/A" && item.delivery_date < today; return isOverdue ? (
                   <div className="mb-1.5 flex items-center gap-1 px-2 py-0.5 rounded-lg bg-destructive/10 border border-destructive/20 w-fit">
                     <Warning size={10} weight="fill" className="text-destructive" aria-hidden="true" />
                     <span className="text-[9px] font-black uppercase tracking-widest text-destructive">Overdue</span>

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { getBalances, getSettlementDetails, processSettlement, editSettlement, getSettings } from "@/api";
 import { invalidate } from "@/lib/dataEvents";
-import { fmt } from "@/lib/fmt";
+import { fmt, todayLocalISO } from "@/lib/fmt";
 import { DatePickerInput } from "@/components/DatePickerInput";
 import { CurrencyDollar, X, CheckCircle, CaretDown, CaretRight } from "@phosphor-icons/react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
@@ -39,7 +39,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
   // Payment inputs
   const [freshPay, setFreshPay] = useState("");
   const [useAdvance, setUseAdvance] = useState(false);
-  const [payDate, setPayDate] = useState(new Date().toISOString().split("T")[0]);
+  const [payDate, setPayDate] = useState(todayLocalISO());
   const [selectedModes, setSelectedModes] = useState([]);
 
   // Per-ref allotment: { [ref]: { fabric, tailoring, embroidery, addon, advance } }
@@ -478,7 +478,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-[10px] uppercase tracking-[0.2em] font-semibold text-[var(--text-secondary)]">Allocate by Order</p>
-                  <button onClick={() => autoDistribute(availableSettlePool())} disabled={availableSettlePool() <= 0}
+                  <button onClick={() => autoDistribute(availableSettlePool())} disabled={availableSettlePool() === 0}
                     className="text-xs text-[var(--brand)] hover:underline disabled:opacity-40 transition-opacity">
                     Auto-distribute
                   </button>

@@ -35,22 +35,25 @@ async def get_dashboard(db: AsyncIOMotorDatabase = Depends(get_db), current_user
 
     # Single $facet aggregation covers all pending sums, status counts, revenue, trend — 1 DB round trip
     _nc = {"$ne": True}  # not cancelled
+    _if0 = lambda f: {"$ifNull": [f"${f}", 0]}  # noqa: E731
+    _recv_add = {"$add": [_if0("fabric_received"), _if0("tailoring_received"), _if0("embroidery_received"), _if0("addon_received")]}
+    _amt_add  = {"$add": [_if0("fabric_amount"), _if0("tailoring_amount"), _if0("embroidery_amount"), _if0("addon_amount")]}
     facet_pipeline = [{"$match": {"cancelled": _nc}}, {"$facet": {
         "fab_pending":  [{"$match": {"fabric_amount":     {"$ne": 0}, "fabric_pay_mode":     _ns}}, {"$group": {"_id": None, "t": {"$sum": "$fabric_pending"}}}],
         "tail_pending": [{"$match": {"tailoring_amount":  {"$ne": 0}, "tailoring_pay_mode":  _ns}}, {"$group": {"_id": None, "t": {"$sum": "$tailoring_pending"}}}],
         "emb_pending":  [{"$match": {"embroidery_amount": {"$ne": 0}, "embroidery_pay_mode": _ns}}, {"$group": {"_id": None, "t": {"$sum": "$embroidery_pending"}}}],
         "addon_pending":[{"$match": {"addon_amount":      {"$ne": 0}, "addon_pay_mode":      _ns}}, {"$group": {"_id": None, "t": {"$sum": "$addon_pending"}}}],
-        "revenue":      [{"$group": {"_id": None, "t": {"$sum": {"$add": ["$fabric_received", "$tailoring_received", "$embroidery_received", "$addon_received"]}}}}],
+        "revenue":      [{"$group": {"_id": None, "t": {"$sum": _recv_add}}}],
         "tail_pend_ct": [{"$match": {"tailoring_status": {"$in": tailoring_status_values("Pending")}}},     {"$count": "n"}],
         "tail_stit_ct": [{"$match": {"tailoring_status": {"$in": tailoring_status_values("Stitched")}}},    {"$count": "n"}],
         "emb_req_ct":   [{"$match": {"embroidery_status": {"$in": embroidery_status_values("Required")}}},   {"$count": "n"}],
         "emb_prog_ct":  [{"$match": {"embroidery_status": {"$in": embroidery_status_values("In Progress")}}},{"$count": "n"}],
-        "trend":        [{"$match": {"date": {"$in": days}}}, {"$group": {"_id": "$date", "t": {"$sum": {"$add": ["$fabric_received", "$tailoring_received", "$embroidery_received", "$addon_received"]}}}}],
+        "trend":        [{"$match": {"date": {"$in": days}}}, {"$group": {"_id": "$date", "t": {"$sum": _recv_add}}}],
         "customers":    [{"$group": {"_id": "$name"}}],
         "total_ct":     [{"$count": "n"}],
         "today_refs":   [{"$match": {"date": today}}, {"$group": {"_id": "$ref"}}],
         "today_collected_items": [{"$match": {"date": today}}, {"$group": {"_id": None,
-            "t": {"$sum": {"$add": ["$fabric_received", "$tailoring_received", "$embroidery_received", "$addon_received"]}}
+            "t": {"$sum": _recv_add}
         }}],
         "overdue_orders": [{"$match": {"delivery_date": {"$lt": today, "$gt": ""}, "tailoring_status": {"$in": tailoring_status_values(["Pending", "Stitched"])}}}, {"$count": "n"}],
     }}]
@@ -63,7 +66,7 @@ async def get_dashboard(db: AsyncIOMotorDatabase = Depends(get_db), current_user
             "_id": "$ref",
             "date":       {"$first": "$date"},
             "name":       {"$first": "$name"},
-            "total":      {"$sum": {"$add": ["$fabric_amount", "$tailoring_amount", "$embroidery_amount", "$addon_amount"]}},
+            "total":      {"$sum": _amt_add},
             "item_count": {"$sum": 1},
         }},
         {"$sort": {"date": -1}},
@@ -375,7 +378,7 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
     tailoring_only_total = 0
     for item in req.items:
         fabric_only_total += round_money((item.price - item.price * item.discount / 100) * item.qty)
-        addon_only_total += round_money(sum(float(a.get("price", 0)) for a in (item.addons or [])))
+        addon_only_total += round_money(sum(float(a.get("price") or 0) for a in (item.addons or [])))
         # Calculate tailoring amount based on article type
         item_article_type = item.article_type or "N/A"
         tail_amt, _ = TAILORING_RATES.get(item_article_type, (0, 0)) if item_article_type != "N/A" else (0, 0)
@@ -406,7 +409,7 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
 
         # Resolve addon fields from line item
         item_addons = item.addons or []
-        item_addon_amount   = round_money(sum(float(a.get("price", 0)) for a in item_addons))
+        item_addon_amount   = round_money(sum(float(a.get("price") or 0) for a in item_addons))
         item_addon_desc     = ", ".join(a.get("name", "") for a in item_addons) if item_addons else "N/A"
         item_addon_pay_mode = "Pending" if item_addon_amount != 0 else "N/A"  # payment mode, not a status constant
         item_addon_pending  = item_addon_amount if item_addon_amount != 0 else 0
@@ -467,8 +470,10 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
                 item_discount = round_money(fabric_diff - running_discount)
                 item_paid = round_money(req.amount_paid - running_paid)
             else:
-                item_discount = round_money(item_total * (fabric_diff / fabric_only_total)) if fabric_only_total > 0 else 0
-                item_paid = round_money(item_total * (req.amount_paid / fabric_only_total)) if fabric_only_total > 0 else 0
+                # != 0 (not > 0): negative fabric totals (return bills) pro-rate
+                # correctly since item_total and amount_paid share the sign.
+                item_discount = round_money(item_total * (fabric_diff / fabric_only_total)) if fabric_only_total != 0 else 0
+                item_paid = round_money(item_total * (req.amount_paid / fabric_only_total)) if fabric_only_total != 0 else 0
                 running_discount += item_discount
                 running_paid += item_paid
 
@@ -501,7 +506,9 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
     if items_to_insert:
         await db.items.insert_many(items_to_insert)
 
-    if not req.is_settled and req.amount_paid > 0:
+    # != 0: a negative amount_paid is a refund paid out at billing — it must be
+    # recorded as a (negative) advance or the money-out would be invisible.
+    if not req.is_settled and req.amount_paid != 0:
         adv = {
             "id": str(uuid.uuid4()),
             "date": req.payment_date,

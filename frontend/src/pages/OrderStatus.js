@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { getCustomers, getOrderStatus, markOrderDelivered, updateItem, getItems, invalidateOrderStatusCache } from "@/api";
-import { fmt } from "@/lib/fmt";
+import { fmt, todayLocalISO } from "@/lib/fmt";
 import { DatePickerInput } from "@/components/DatePickerInput";
 import { 
   ClipboardText, MagnifyingGlass, CheckCircle, Warning, 
@@ -69,7 +69,7 @@ export default function OrderStatus() {
   const [editingDelivery, setEditingDelivery] = useState(null); // { order_no, value }
   const [savingDelivery, setSavingDelivery] = useState(false);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' }); // { key: 'order_no', direction: 'asc' | 'desc' }
-  const today = new Date().toISOString().split("T")[0];
+  const today = todayLocalISO();
 
   // Keep a ref to the latest filter values so loadData is stable
   const filtersRef = useRef({ customer, orderNo, fromDate, toDate, overdueOnly });

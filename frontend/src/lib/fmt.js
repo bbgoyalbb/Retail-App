@@ -16,3 +16,14 @@ export const fmtDate = (d) => {
     return d;
   }
 };
+
+// Local-timezone YYYY-MM-DD — toISOString() is UTC and returns the wrong
+// calendar date near midnight for UTC+ timezones (e.g. IST).
+export const toLocalISODate = (d = new Date()) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+};
+
+export const todayLocalISO = () => toLocalISODate(new Date());

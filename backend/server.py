@@ -382,7 +382,11 @@ async def global_rate_limit(request: Request, call_next):
 async def limit_upload_size(request: Request, call_next):
     if request.method in ("POST", "PUT", "PATCH"):
         content_length = request.headers.get("content-length")
-        if content_length and int(content_length) > MAX_UPLOAD_SIZE:
+        try:
+            too_large = content_length is not None and int(content_length) > MAX_UPLOAD_SIZE
+        except ValueError:
+            too_large = False
+        if too_large:
             return JSONResponse(
                 {"detail": f"Request body too large. Maximum allowed size is {MAX_UPLOAD_SIZE // (1024 * 1024)}MB."},
                 status_code=413,

@@ -14,6 +14,7 @@ import { TailoringConfigurator } from "@/components/TailoringConfigurator";
 import { AddOnConfigurator } from "@/components/AddOnConfigurator";
 import { DatePickerInput } from "@/components/DatePickerInput";
 import InvoiceModal from "@/components/InvoiceModal";
+import { todayLocalISO } from "@/lib/fmt";
 import { BillLineItemRow, ItemInputForm, PaymentSummaryPanel, BillSuccessPanel } from "@/components/bill";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,7 @@ const BarcodeScanner = lazy(() => import("@/components/BarcodeScanner"));
 export default function NewBill() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const today = useMemo(() => new Date().toISOString().split("T")[0], []);
+  const today = useMemo(() => todayLocalISO(), []);
   
   // Online/offline state
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -260,13 +261,14 @@ export default function NewBill() {
       setTimeout(() => { setDupWarning(null); setMessage(null); }, 4000);
       return;
     }
-    const d = parseFloat(discount) || 0;
-    const total = Math.round((parsedPrice - parsedPrice * d / 100) * parseFloat(qty));
+    const d = Math.min(100, Math.max(0, parseFloat(discount) || 0));
+    const parsedQty = parseFloat(qty) || 0;
+    const total = Math.round((parsedPrice - parsedPrice * d / 100) * parsedQty);
 
     if (editingIndex !== null) {
       setItems(prev => prev.map((row, idx) => (
         idx === editingIndex
-          ? { ...row, barcode, qty: parseFloat(qty), price: parsedPrice, discount: d, total }
+          ? { ...row, barcode, qty: parsedQty, price: parsedPrice, discount: d, total }
           : row
       )));
     } else {
@@ -281,8 +283,8 @@ export default function NewBill() {
       setItems(prev => [...prev, {
         id: `item_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
         barcode,
-        qty: parseFloat(qty),
-        price: parseFloat(price),
+        qty: parsedQty,
+        price: parsedPrice,
         discount: d,
         total,
         tailoring: { ...defaultTailoring },
@@ -360,7 +362,8 @@ export default function NewBill() {
       toast({ title: "Validation Error", description: "Please enter customer name and at least one item", variant: "destructive" });
       return;
     }
-    if (parseFloat(amountPaid) !== 0 && selectedModes.length === 0) {
+    const paidAmount = parseFloat(amountPaid) || 0;
+    if (paidAmount !== 0 && selectedModes.length === 0) {
       toast({ title: "Validation Error", description: "Please select a payment mode when entering an amount paid", variant: "destructive" });
       return;
     }

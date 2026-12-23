@@ -3,7 +3,7 @@ import { DatePickerInput } from "@/components/DatePickerInput";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "@/components/ThemeProvider";
 import { getRevenueReport, getCustomerReport, getSummaryReport, exportExcelUrl, invalidateReportsCache } from "@/api";
-import { fmt } from "@/lib/fmt";
+import { fmt, toLocalISODate } from "@/lib/fmt";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line } from "recharts";
 import { ChartBar, Users, TrendUp, Warning, DownloadSimple, Printer, CaretDown, Calendar, ArrowsClockwise, CurrencyDollar, Package } from "@phosphor-icons/react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -72,15 +72,17 @@ function SummaryCards({ summary }) {
   );
 }
 
-const today = new Date();
-const iso = (d) => d.toISOString().split("T")[0];
-const DATE_PRESETS = [
-  { label: "Today",      from: iso(today),                                            to: iso(today) },
-  { label: "This Week",  from: iso(new Date(today - (today.getDay()||7)*86400000+86400000)), to: iso(today) },
-  { label: "This Month", from: iso(new Date(today.getFullYear(), today.getMonth(), 1)),  to: iso(today) },
-  { label: "Last Month", from: iso(new Date(today.getFullYear(), today.getMonth()-1, 1)), to: iso(new Date(today.getFullYear(), today.getMonth(), 0)) },
-  { label: "This Year",  from: iso(new Date(today.getFullYear(), 0, 1)),                 to: iso(today) },
-];
+const getDatePresets = () => {
+  const today = new Date();
+  const iso = toLocalISODate;
+  return [
+    { label: "Today",      from: iso(today),                                            to: iso(today) },
+    { label: "This Week",  from: iso(new Date(today - (today.getDay()||7)*86400000+86400000)), to: iso(today) },
+    { label: "This Month", from: iso(new Date(today.getFullYear(), today.getMonth(), 1)),  to: iso(today) },
+    { label: "Last Month", from: iso(new Date(today.getFullYear(), today.getMonth()-1, 1)), to: iso(new Date(today.getFullYear(), today.getMonth(), 0)) },
+    { label: "This Year",  from: iso(new Date(today.getFullYear(), 0, 1)),                 to: iso(today) },
+  ];
+};
 
 export default function Reports() {
   const navigate = useNavigate();
@@ -182,7 +184,7 @@ export default function Reports() {
         <div className="absolute top-0 left-0 w-1.5 h-full bg-primary" />
         <CardContent className="p-4 space-y-4">
           <div className="flex flex-wrap sm:flex-nowrap gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            {DATE_PRESETS.map(p => (
+            {getDatePresets().map(p => (
               <Button 
                 key={p.label} 
                 variant={dateFrom === p.from && dateTo === p.to ? "default" : "outline"}

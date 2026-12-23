@@ -87,7 +87,7 @@ export default function UsersPage() {
         break;
       case 'password':
         if (!value) errors.password = 'Password is required';
-        else if (value.length < 6) errors.password = 'Password must be at least 6 characters';
+        else if (value.length < 8) errors.password = 'Password must be at least 8 characters';
         else delete errors.password;
         break;
       case 'full_name':
@@ -196,7 +196,10 @@ export default function UsersPage() {
 
   const handleResetPassword = async (e) => {
     e.preventDefault();
-    if (!newPassword) return;
+    if (!newPassword || newPassword.length < 8) {
+      toast({ title: "Error", description: "Password must be at least 8 characters", variant: "destructive" });
+      return;
+    }
     if (busy) return;
     setBusy(true);
     const busyTimeout = setTimeout(() => { setBusy(false); }, 30000);
@@ -417,7 +420,7 @@ export default function UsersPage() {
                 <div className="space-y-2">
                   <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Password</label>
                   <input type="password" className={`w-full h-11 px-4 text-xs font-black font-mono bg-muted/30 border rounded-xl focus:ring-2 focus:ring-primary/20 outline-none transition-all ${fieldErrors.password ? 'border-destructive' : 'border-border/50'}`}
-                    value={form.password} onChange={e => { setForm(f => ({ ...f, password: e.target.value })); validateField('password', e.target.value); }} placeholder="Min. 6 characters" required />
+                    value={form.password} onChange={e => { setForm(f => ({ ...f, password: e.target.value })); validateField('password', e.target.value); }} placeholder="Min. 8 characters" required />
                   {fieldErrors.password && <p className="text-[10px] text-destructive font-medium">{fieldErrors.password}</p>}
                 </div>
                 <div className="space-y-2">
@@ -577,7 +580,7 @@ export default function UsersPage() {
                 <div className="space-y-2">
                   <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">New Password</label>
                   <input type="password" className="w-full h-11 px-4 text-xs font-black font-mono bg-muted/30 border border-border/50 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none transition-all"
-                    value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Minimum 6 characters" required autoFocus />
+                    value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Minimum 8 characters" required autoFocus />
                 </div>
                 <div className="flex gap-3 pt-4">
                   <Button type="button" variant="ghost" onClick={() => { setResetUser(null); setNewPassword(""); }} className="flex-1 h-11 font-black uppercase tracking-widest text-[10px]">Cancel</Button>

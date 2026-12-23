@@ -20,7 +20,8 @@ export function TailoringOverlay({ group, onClose, onSuccess }) {
         item_id,
         splits: splits.map(s => ({
           article_type: s.article_type,
-          qty: s.qty
+          qty: s.qty,
+          embroidery_status: s.embroidery_status || "Not Required"
         }))
       });
       return result.data || result;

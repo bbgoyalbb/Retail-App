@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { login as apiLogin, getMe, logoutApi, invalidateAllCaches, getDashboard, getPublicSettings } from "@/api";
-import { setSessionLoginTime, clearSession } from "@/lib/security";
+import { setSessionLoginTime, clearSession, isSessionValid } from "@/lib/security";
 import { SESSION } from "@/lib/constants";
 
 const prefetchCritical = () => {
@@ -47,7 +47,7 @@ export function AuthProvider({ children }) {
     
     const checkSession = () => {
       const token = sessionStorage.getItem(SESSION.TOKEN_KEY);
-      if (!token) {
+      if (!token || !isSessionValid()) {
         window.dispatchEvent(new CustomEvent("auth:expired"));
         return;
       }

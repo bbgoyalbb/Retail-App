@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { getLabourItems, payLabour, deleteLabourPayment, getSettings } from "@/api";
 import { dataEvents } from "@/lib/dataEvents";
-import { fmt } from "@/lib/fmt";
+import { fmt, todayLocalISO } from "@/lib/fmt";
 import { 
   UsersThree, CurrencyDollar, CheckCircle, Circle, CaretDown, CaretRight, 
   Trash, PencilSimple, X, ArrowsClockwise, Scissors, PaintBrush, 
@@ -23,7 +23,7 @@ export default function LabourPayments() {
   const [karigars, setKarigars] = useState([]);
   const [items, setItems] = useState([]);
   const [selected, setSelected] = useState([]);
-  const [payDate, setPayDate] = useState(new Date().toISOString().split("T")[0]);
+  const [payDate, setPayDate] = useState(todayLocalISO());
   const [selectedModes, setSelectedModes] = useState(["Cash"]);
   const [paymentModes, setPaymentModes] = useState(["Cash", "PhonePe", "Google Pay [E]", "Google Pay [S]", "Bank Transfer"]);
   const [loading, setLoading] = useState(true);
@@ -84,6 +84,7 @@ export default function LabourPayments() {
    */
   const handlePay = async () => {
     if (selected.length === 0) { toast({ title: "Nothing selected", description: "Select at least one item", variant: "destructive" }); return; }
+    if (selectedModes.length === 0) { toast({ title: "Validation Error", description: "Please select at least one payment mode", variant: "destructive" }); return; }
 
     // Prevent double-clicks
     if (saving) return;
