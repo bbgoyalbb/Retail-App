@@ -866,7 +866,7 @@ export default function Daybook() {
         </div>
 
         {paneRef && (
-          <div className="w-full lg:w-[440px] flex-shrink-0">
+          <div className="w-full lg:w-[440px] flex-shrink-0 lg:self-stretch">
             <div className="lg:sticky lg:top-4 bg-card border border-border/50 rounded-2xl shadow-xl shadow-black/5 overflow-hidden h-[75vh] flex flex-col">
               {paneLoading ? (
                 <div className="p-5 space-y-4">
