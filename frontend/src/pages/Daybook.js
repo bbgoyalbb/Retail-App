@@ -322,7 +322,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                           type="button"
                           onClick={() => onRefClick && onRefClick(entry)}
                           disabled={!entry.ref}
-                          className={cn("transition-all", entry.ref === activeRef && "ring-2 ring-primary/50 rounded-md", !entry.ref && "opacity-40 cursor-default")}
+                          className={cn("transition-all", rowKey(entry) === activeRef && "ring-2 ring-primary/50 rounded-md", !entry.ref && "opacity-40 cursor-default")}
                           aria-label={entry.ref ? `View order ${entry.ref}` : "No order reference"}
                         >
                           <Badge variant="outline" className={cn("font-mono text-[10px] h-5 px-1.5 font-bold border-primary/20 bg-primary/5", entry.ref ? "text-primary hover:bg-primary/15 cursor-pointer" : "text-muted-foreground")}>
@@ -484,7 +484,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                     const anyUpdating = activeCats(entry).some(c => updatingTally[`${rowKey(entry)}:${c}`]);
 
                     rows.push(
-                      <tr key={rowKey(entry)} className={cn("hover:bg-primary/[0.02] transition-colors group", entry.ref === activeRef && "bg-primary/[0.05]")}>
+                      <tr key={rowKey(entry)} className={cn("hover:bg-primary/[0.02] transition-colors group", rowKey(entry) === activeRef && "bg-primary/[0.05]")}>
                         <td className="px-4 py-4">
                           <span className="font-mono text-[11px] font-black text-muted-foreground/60">{entry.date || "—"}</span>
                         </td>
@@ -653,8 +653,12 @@ export default function Daybook() {
 
   const openOrder = (entry) => {
     if (!entry?.ref) return;
-    if (paneRef?.ref === entry.ref) { closePane(); return; }
-    setPaneRef({ ref: entry.ref, name: entry.name || "" });
+    // The same ref can appear in multiple entries (different pay_dates for
+    // different categories). Toggle only when the exact (date, ref) entry is
+    // clicked again — otherwise a second entry sharing the ref would close
+    // the pane instead of switching to it.
+    if (paneRef?.ref === entry.ref && paneRef?.date === entry.date) { closePane(); return; }
+    setPaneRef({ ref: entry.ref, date: entry.date, name: entry.name || "" });
     setPaneGroup(null);
     setPaneAdvances([]);
     setPaneError(false);
@@ -857,7 +861,7 @@ export default function Daybook() {
               </div>
             </div>
           ) : (
-            <DaybookTable entries={entries} onCategoryTally={handleCategoryTally} loading={loading} dateFilter={dateFilter} refFilter={refFilter} nameFilter={nameFilter} onRefClick={openOrder} activeRef={paneRef?.ref} />
+            <DaybookTable entries={entries} onCategoryTally={handleCategoryTally} loading={loading} dateFilter={dateFilter} refFilter={refFilter} nameFilter={nameFilter} onRefClick={openOrder} activeRef={paneRef ? `${paneRef.date}__${paneRef.ref}` : null} />
           )}
         </div>
 
