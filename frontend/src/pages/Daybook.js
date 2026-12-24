@@ -604,7 +604,10 @@ export default function Daybook() {
   const handleCategoryTally = async (ref, date, category, action) => {
     await tallyEntries({ entry_ids: [ref], date, category, action });
     invalidateDaybookPendingCache();
-    dataEvents.dispatchEvent(new Event("daybook"));
+    // The table already applied this change optimistically — only the sidebar
+    // pending badge needs a refresh. A full "daybook" reload would flash
+    // skeletons and re-render every entry for no visible benefit.
+    dataEvents.dispatchEvent(new Event("daybook:pending"));
   };
 
   // ─── Order detail pane ────────────────────────────────────

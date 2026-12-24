@@ -47,33 +47,18 @@ async def _build_daybook_entries(db, date_filter: Optional[str] = None):
                 # for the entry to be considered tallied.
                 "tally_status": {"fabric": True, "tailoring": True, "embroidery": True, "addon": True, "advance": True},
             }
+        elif name and not entries[key]["name"]:
+            entries[key]["name"] = name
         return entries[key]
 
     item_query = {"cancelled": {"$ne": True}}
-    if date_filter and date_filter != "All":
-        item_query["$or"] = [
-            {"fabric_pay_date": date_filter},
-            {"tailoring_pay_date": date_filter},
-            {"embroidery_pay_date": date_filter},
-            {"addon_pay_date": date_filter},
-        ]
+    pay_date_fields = ["fabric_pay_date", "tailoring_pay_date", "embroidery_pay_date", "addon_pay_date"]
+    specific_date = bool(date_filter and date_filter != "All")
+    if specific_date:
+        item_query["$or"] = [{f: date_filter} for f in pay_date_fields]
     elif twelve_months_ago:
         # Restrict to last 12 months of payment dates
-        item_query["$or"] = [
-            {"fabric_pay_date": {"$gte": twelve_months_ago}},
-            {"tailoring_pay_date": {"$gte": twelve_months_ago}},
-            {"embroidery_pay_date": {"$gte": twelve_months_ago}},
-            {"addon_pay_date": {"$gte": twelve_months_ago}},
-        ]
-
-    _DAYBOOK_PROJ = {
-        "_id": 0, "ref": 1, "name": 1,
-        "fabric_pay_date": 1,     "fabric_received": 1,     "fabric_pay_mode": 1,     "tally_fabric": 1,
-        "tailoring_pay_date": 1,  "tailoring_received": 1,  "tailoring_pay_mode": 1,  "tally_tailoring": 1,
-        "embroidery_pay_date": 1, "embroidery_received": 1, "embroidery_pay_mode": 1, "tally_embroidery": 1,
-        "addon_pay_date": 1,      "addon_received": 1,      "addon_pay_mode": 1,      "tally_addon": 1,
-    }
-    items = await db.items.find(item_query if (date_filter and date_filter != "All") or twelve_months_ago else {}, _DAYBOOK_PROJ).to_list(None)
+        item_query["$or"] = [{f: {"$gte": twelve_months_ago}} for f in pay_date_fields]
 
     categories = [
         ("fabric",     "fabric_pay_date",     "fabric_received",     "fabric_pay_mode",     "tally_fabric"),
@@ -82,28 +67,46 @@ async def _build_daybook_entries(db, date_filter: Optional[str] = None):
         ("addon",      "addon_pay_date",      "addon_received",      "addon_pay_mode",      "tally_addon"),
     ]
 
-    for item in items:
-        ref  = item.get("ref", "")
-        name = item.get("name", "")
-        for cat_name, date_field, received_field, mode_field, tally_field in categories:
-            pay_date = item.get(date_field, "N/A")
-            received = item.get(received_field, 0)
-            if pay_date == "N/A" or not received:
-                continue
-            if date_filter and date_filter != "All" and pay_date != date_filter:
-                continue
+    # Group per (pay_date, ref, category) inside MongoDB instead of shipping every
+    # matching item doc to Python. Semantics mirror the old per-item loop:
+    #  - contributors: pay_date present and != "N/A" (null/"" dates still count,
+    #    matching item.get(date_field, "N/A") which only maps *missing* to "N/A"),
+    #    received truthy (missing/null/0/""/False excluded),
+    #  - received sums into the entry amount and total,
+    #  - tally ANDs across contributing items ($min of per-item tallied flag),
+    #  - a single non-empty pay_mode per group is kept for display.
+    def _cat_pipeline(pay_date_f, received_f, mode_f, tally_f):
+        pd_match = date_filter if specific_date else {"$exists": True, "$ne": "N/A"}
+        return [
+            {"$match": {
+                pay_date_f: pd_match,
+                received_f: {"$exists": True, "$nin": [0, None, "", False]},
+            }},
+            {"$group": {
+                "_id": {"d": f"${pay_date_f}", "r": "$ref"},
+                "total": {"$sum": f"${received_f}"},
+                "all_tallied": {"$min": {"$cond": [{"$eq": [f"${tally_f}", True]}, 1, 0]}},
+                "mode": {"$max": {"$ifNull": [f"${mode_f}", ""]}},
+                "name": {"$max": {"$ifNull": ["$name", ""]}},
+            }},
+        ]
 
-            e = get_or_create(pay_date, ref, name)
-            e[cat_name]  += received
-            e["total"]   += received
-            # FIX: Use AND so that all items for this (ref, date) must be tallied.
-            # Previously this was a plain assignment, meaning the last item processed
-            # would overwrite all prior tally values — causing tallied entries to
-            # appear pending whenever the last item had tally_<cat> = False.
-            e["tally_status"][cat_name] = e["tally_status"][cat_name] and item.get(tally_field, False)
-            mode = item.get(mode_field, "")
-            if mode:
-                e["modes"][cat_name] = mode
+    facet = {cat: _cat_pipeline(pd, rec, mode, tally) for cat, pd, rec, mode, tally in categories}
+    agg_res = await db.items.aggregate([{"$match": item_query}, {"$facet": facet}]).to_list(1)
+    grouped = agg_res[0] if agg_res else {}
+
+    for cat_name, *_ in categories:
+        for row in grouped.get(cat_name, []):
+            key = row.get("_id") or {}
+            pay_date = key.get("d")
+            ref = key.get("r") or ""
+            e = get_or_create(pay_date, ref, row.get("name") or "")
+            amount = row.get("total") or 0
+            e[cat_name] += amount
+            e["total"]   += amount
+            e["tally_status"][cat_name] = e["tally_status"][cat_name] and bool(row.get("all_tallied"))
+            if row.get("mode"):
+                e["modes"][cat_name] = row["mode"]
 
     # FIX: Apply the same 12-month restriction to advances when no date_filter is given.
     # Previously adv_query was {} (fetch all), while items were restricted to 12 months,

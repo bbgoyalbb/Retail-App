@@ -35,9 +35,110 @@ class _FakeCursor:
         return list(self.rows[:limit])
 
 
+def _ev(expr, doc):
+    """Evaluate the tiny expression subset used by the daybook aggregation."""
+    if isinstance(expr, str) and expr.startswith("$"):
+        cur = doc
+        for part in expr[1:].split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                return None
+            cur = cur[part]
+        return cur
+    if isinstance(expr, dict):
+        if "$ifNull" in expr:
+            a, b = expr["$ifNull"]
+            v = _ev(a, doc)
+            return v if v is not None else _ev(b, doc)
+        if "$cond" in expr:
+            c, t, f = expr["$cond"]
+            return _ev(t, doc) if _ev(c, doc) else _ev(f, doc)
+        if "$eq" in expr:
+            a, b = expr["$eq"]
+            return _ev(a, doc) == _ev(b, doc)
+    return expr
+
+
+def _match(doc, query):
+    for k, cond in query.items():
+        if k == "$or":
+            if not any(_match(doc, sub) for sub in cond):
+                return False
+            continue
+        val = doc.get(k) if isinstance(doc, dict) else None
+        if isinstance(cond, dict):
+            for op, opval in cond.items():
+                if op == "$ne":
+                    if val == opval:
+                        return False
+                elif op == "$gte":
+                    if val is None or not (val >= opval):
+                        return False
+                elif op == "$exists":
+                    if (k in doc) != opval:
+                        return False
+                elif op == "$nin":
+                    if val in opval:
+                        return False
+                else:
+                    raise ValueError(f"unsupported op {op}")
+        elif val != cond:
+            return False
+    return True
+
+
+class _FakeAggCursor:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def to_list(self, limit):
+        return list(self.rows[:limit])
+
+
+class _FakeCollection:
+    """Emulates db.items for the [{"$match": q}, {"$facet": {...}}] pipeline used
+    by _build_daybook_entries: outer match, then per-category match+group."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def find(self, *args, **kwargs):
+        return _FakeCursor(self._rows)
+
+    def aggregate(self, pipeline):
+        assert pipeline[0].get("$match") and "$facet" in pipeline[1]
+        matched = [d for d in self._rows if _match(d, pipeline[0]["$match"])]
+        facet = {}
+        for cat, sub in pipeline[1]["$facet"].items():
+            assert sub[0].get("$match") and "$group" in sub[1]
+            groups = {}
+            for doc in matched:
+                if not _match(doc, sub[0]["$match"]):
+                    continue
+                gspec = sub[1]["$group"]
+                id_spec = gspec["_id"]
+                key = tuple(_ev(v, doc) for v in id_spec.values())
+                if key not in groups:
+                    groups[key] = {"_id": dict(zip(id_spec.keys(), key))}
+                g = groups[key]
+                for field, acc in gspec.items():
+                    if field == "_id":
+                        continue
+                    if "$sum" in acc:
+                        v = _ev(acc["$sum"], doc)
+                        g[field] = (g.get(field) or 0) + (v or 0)
+                    elif "$min" in acc:
+                        v = _ev(acc["$min"], doc)
+                        g[field] = v if field not in g else min(g[field], v)
+                    elif "$max" in acc:
+                        v = _ev(acc["$max"], doc)
+                        g[field] = v if field not in g else max(g[field], v)
+            facet[cat] = list(groups.values())
+        return _FakeAggCursor([facet])
+
+
 class _FakeDB:
     def __init__(self, items_rows, advances_rows):
-        self.items = SimpleNamespace(find=lambda *args, **kwargs: _FakeCursor(items_rows))
+        self.items = _FakeCollection(items_rows)
         self.advances = SimpleNamespace(find=lambda *args, **kwargs: _FakeCursor(advances_rows))
 
 

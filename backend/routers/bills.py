@@ -202,9 +202,11 @@ async def get_items(
     else:
         paginated_items = warn_if_capped(await db.items.find(query, projection).sort("date", -1).skip(skip).limit(limit).to_list(limit), limit, "GET /items")
 
-    # Auto-complete: fetch complete data for all refs in paginated results to ensure accurate totals
+    # Auto-complete: fetch complete data for all refs in paginated results to ensure accurate totals.
+    # Skipped when limit=0 — the first query already returned every matching doc, so the
+    # merge would re-fetch and return the identical set (wasted full-collection scan).
     refs_in_page = [item["ref"] for item in paginated_items if item.get("ref")]
-    if refs_in_page:
+    if limit != 0 and refs_in_page:
         complete_query = query.copy()
         complete_query["ref"] = {"$in": refs_in_page}
         complete_limit = None if limit == 0 else 2000
@@ -229,8 +231,9 @@ async def get_items(
             item["created_at"] = item["_id"].generation_time.isoformat()
         item.pop("_id", None)
 
-    # Skip expensive count_documents when result fits in one page — common case
-    if skip == 0 and len(items) < limit:
+    # Skip expensive count_documents when result fits in one page — common case.
+    # limit=0 already fetched every match, so len(items) IS the total.
+    if limit == 0 or (skip == 0 and len(items) < limit):
         total = len(items)
     else:
         total = await db.items.count_documents(query)

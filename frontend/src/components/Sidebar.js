@@ -67,9 +67,11 @@ export default function Sidebar({ open, setOpen }) {
     const timer = setInterval(fetch, 60000);
     const handler = () => fetch();
     dataEvents.addEventListener("daybook", handler);
+    dataEvents.addEventListener("daybook:pending", handler);
     return () => {
       clearInterval(timer);
       dataEvents.removeEventListener("daybook", handler);
+      dataEvents.removeEventListener("daybook:pending", handler);
     };
   }, []);
 
