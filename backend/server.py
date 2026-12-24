@@ -422,6 +422,11 @@ async def cache_control(request: Request, call_next):
         response.headers["Cache-Control"] = f"private, max-age={ttl}, stale-while-revalidate={ttl * 2}"
     elif path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    elif not (path.startswith("/static/") or path.startswith("/uploads/")):
+        # SPA shell (index.html) and other non-API GETs — must always revalidate
+        # so a rebuilt frontend bundle is picked up. Hashed /static assets keep
+        # their default caching since their filenames change on every build.
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
