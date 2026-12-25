@@ -643,7 +643,7 @@ export default function ItemsManager() {
   }, [grouped, searchGrouped, activeGroups, allItems, advances]);
 
   // Select / deselect
-  const selectRef = (ref, multi = false, group = null) => {
+  const selectRef = useCallback((ref, multi = false, group = null) => {
     if (group) setSelectionCache(prev => ({ ...prev, [group.ref]: group }));
     setSelectedRefs(prev => {
       if (multi) {
@@ -655,11 +655,11 @@ export default function ItemsManager() {
       return new Set([ref]);
     });
     setDetailOpen(true);
-  };
+  }, []);
 
   // Toggle a ref in/out of the selection set WITHOUT opening the detail pane.
   // Lets users accumulate orders across searches (search -> + -> search -> +).
-  const toggleSelectRef = (group) => {
+  const toggleSelectRef = useCallback((group) => {
     const ref = group?.ref;
     if (!ref) return;
     setSelectionCache(prev => ({ ...prev, [ref]: group }));
@@ -668,7 +668,32 @@ export default function ItemsManager() {
       next.has(ref) ? next.delete(ref) : next.add(ref);
       return next;
     });
-  };
+  }, []);
+
+  // Row data for the virtual list — memoized so ~1300 row objects are not
+  // rebuilt on every render (selection, filters, pane state changes).
+  const itemData = useMemo(() => {
+    if (!Array.isArray(refs) || refs.length === 0) return [];
+    let lastDate = null;
+    return refs.map(group => {
+      const showDate = group.date !== lastDate;
+      lastDate = group.date;
+      return {
+        group,
+        showDate,
+        isSelected: selectedRefs.has(group.ref),
+        selectRef,
+        onToggleSelect: toggleSelectRef,
+        setTailoringGroup,
+        setAddonGroup,
+        setShowFormatDialog,
+        listRef,
+        savedScrollPos,
+        onSettle: () => setSettlementOrders([{ ref: group.ref, name: group.name || "" }])
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refs, selectedRefs, selectRef, toggleSelectRef]);
 
   // ─── Edit handlers ────────────────────────────────────────
   const startEdit = async (sectionKey, items, mode = "item") => {
@@ -1126,33 +1151,7 @@ return (
               </div>
             )}
 
-            {Array.isArray(refs) && refs.length > 0 && (() => {
-              let lastDate = null;
-              const itemData = refs.map(group => {
-                const showDate = group.date !== lastDate;
-                lastDate = group.date;
-                return {
-                  group,
-                  showDate,
-                  isSelected: selectedRefs.has(group.ref),
-                  selectRef,
-                  onToggleSelect: toggleSelectRef,
-                  setTailoringGroup,
-                  setAddonGroup,
-                  setShowFormatDialog,
-                  listRef,
-                  savedScrollPos,
-                  onSettle: () => setSettlementOrders([{ ref: group.ref, name: group.name || "" }])
-                };
-              });
-
-              // Defensive checks: ensure itemData matches refs length
-              if (!Array.isArray(itemData) || itemData.length !== refs.length) {
-                console.error("ItemsManager: itemData/ref length mismatch", { refsLength: refs.length, itemDataLength: itemData?.length });
-                window.__DIAG__ = Object.assign(window.__DIAG__ || {}, { itemsManagerMismatch: { refsLength: refs.length, itemDataLength: itemData?.length, pathname: window.location.pathname } });
-                return null;
-              }
-
+            {Array.isArray(refs) && refs.length > 0 && itemData.length === refs.length && (() => {
               // Don't attempt to render react-window List until we have valid dimensions
               if (!listWidth || listWidth <= 0 || !listHeight || listHeight <= 0) {
                 // Defer render until measurement completes

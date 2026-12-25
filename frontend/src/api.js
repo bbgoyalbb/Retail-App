@@ -24,8 +24,25 @@ api.interceptors.request.use(
 );
 
 // Normalize error messages from backend detail field
+// Prefixes of API paths whose mutations change items/advances data — any
+// successful write to these invalidates the items & advances read caches so
+// pages never serve stale order data after a bill/settlement/edit.
+const _ITEMS_DATA_WRITE_PREFIXES = [
+  "/items", "/advances", "/bills", "/settlements", "/tailoring",
+  "/addons", "/jobwork", "/daybook/tally", "/labour", "/orders/deliver",
+  "/import", "/restore", "/db/",
+];
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    if (res.config.method && res.config.method !== "get") {
+      const p = res.config.url || "";
+      if (_ITEMS_DATA_WRITE_PREFIXES.some(prefix => p.startsWith(prefix))) {
+        invalidateItemsCache();
+        invalidateAdvancesCache();
+      }
+    }
+    return res;
+  },
   (err) => {
     const silent = !!err.config?.silent || err.config?.headers?.["X-Silent-Errors"] === "1";
     
@@ -100,15 +117,20 @@ export const getCustomers = () => {
   });
 };
 export const invalidateCustomersCache = () => { _customersCache = null; };
-let _itemsCache = null;
-let _itemsCacheTime = 0;
-let _itemsCacheKey = "";
+const _itemsCache = new Map(); // key -> { res, ts }; small LRU-ish, TTL-bounded
+const _ITEMS_CACHE_MAX = 12;
 export const getItems = (params) => {
+  const key = JSON.stringify(params || {});
+  const now = Date.now();
+  const hit = _itemsCache.get(key);
+  if (hit && now - hit.ts < CACHE_TTL.ITEMS) return Promise.resolve(hit.res);
   return api.get("/items", { params }).then(res => {
+    if (_itemsCache.size >= _ITEMS_CACHE_MAX) _itemsCache.delete(_itemsCache.keys().next().value);
+    _itemsCache.set(key, { res, ts: Date.now() });
     return res;
   });
 };
-export const invalidateItemsCache = () => { _itemsCache = null; _itemsCacheKey = ""; _itemsCacheTime = 0; };
+export const invalidateItemsCache = () => { _itemsCache.clear(); };
 export const getItem = (id) => api.get(`/items/${id}`);
 export const getRefs = (name) => api.get("/refs", { params: { name } });
 export const getOrders = () => api.get("/orders");

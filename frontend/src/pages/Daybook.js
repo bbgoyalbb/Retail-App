@@ -17,6 +17,10 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
+// Rows mounted per render chunk — keeps huge tallied/archive lists from
+// creating tens of thousands of DOM nodes (mobile cards + desktop table).
+const RENDER_PAGE = 100;
+
 function SortableHeader({ label, sortKey, currentKey, dir, onSort }) {
   const isActive = currentKey === sortKey;
   return (
@@ -152,6 +156,26 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
       return sortDir === "asc" ? cmp : -cmp;
     });
   }, [visibleEntries, sortKey, sortDir]);
+
+  // Windowed rendering state — only the first `renderCount` rows are mounted.
+  const [renderCount, setRenderCount] = useState(RENDER_PAGE);
+  const sentinelRef = useRef(null);
+  const hasMoreRows = visibleEntries.length > renderCount;
+
+  // Reset the window when the visible set changes (view mode / filters / date),
+  // but not on tally updates or sorting so scroll position is preserved.
+  useEffect(() => { setRenderCount(RENDER_PAGE); }, [viewMode, refFilter, nameFilter, dateFilter]);
+
+  // Auto-load the next chunk when the sentinel scrolls near the viewport.
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMoreRows || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) setRenderCount(c => c + RENDER_PAGE);
+    }, { rootMargin: "800px" });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasMoreRows, renderCount]);
 
   // Row-level unique key: date + ref
   const rowKey = (entry) => `${entry.date}__${entry.ref}`;
@@ -295,7 +319,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
           <div className="lg:hidden divide-y divide-border/30">
             {(() => {
               const swipeStartX = { current: null };
-              return visibleEntries.map((entry) => {
+              return visibleEntries.slice(0, renderCount).map((entry) => {
               const ts = entry.tally_status || {};
               const modes = entry.modes || {};
               const cats = activeCats(entry);
@@ -424,7 +448,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                   const rows = [];
                   let lastDate = null;
 
-                  sorted.forEach((entry) => {
+                  sorted.slice(0, renderCount).forEach((entry) => {
                     const ts = entry.tally_status || {};
                     const modes = entry.modes || {};
 
@@ -535,6 +559,24 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
               </tbody>
             </table>
           </div>
+
+          {/* Load-more sentinel — auto-loads via IntersectionObserver,
+              button is the manual fallback */}
+          {hasMoreRows && (
+            <div ref={sentinelRef} className="flex flex-col items-center gap-3 py-8">
+              <p className="text-[10px] font-black uppercase tracking-[0.25em] text-muted-foreground">
+                Showing {renderCount} of {visibleEntries.length} entries
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setRenderCount(c => c + RENDER_PAGE)}
+                className="h-9 px-6 text-[10px] font-black uppercase tracking-widest rounded-xl"
+              >
+                Load more
+              </Button>
+            </div>
+          )}
           </>
         )}
       </CardContent>
