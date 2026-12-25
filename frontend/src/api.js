@@ -39,6 +39,9 @@ api.interceptors.response.use(
       if (_ITEMS_DATA_WRITE_PREFIXES.some(prefix => p.startsWith(prefix))) {
         invalidateItemsCache();
         invalidateAdvancesCache();
+        invalidateOrderStatusCache();
+        invalidateJobworkCache();
+        invalidateReportsCache();
       }
     }
     return res;
@@ -135,12 +138,19 @@ export const getItem = (id) => api.get(`/items/${id}`);
 export const getRefs = (name) => api.get("/refs", { params: { name } });
 export const getOrders = () => api.get("/orders");
 const _orderStatusCache = new Map();
+const _ORDER_STATUS_CACHE_MAX = 20;
 export const getOrderStatus = (params) => {
   const key = JSON.stringify(params || {});
   const now = Date.now();
   const hit = _orderStatusCache.get(key);
-  if (hit && now - hit.ts < CACHE_TTL.ORDER_STATUS) return Promise.resolve(hit.res);
+  if (hit && now - hit.ts < CACHE_TTL.ORDER_STATUS) {
+    _orderStatusCache.delete(key);
+    _orderStatusCache.set(key, hit);
+    return Promise.resolve(hit.res);
+  }
   return api.get("/orders/status", { params }).then(res => {
+    _orderStatusCache.delete(key);
+    if (_orderStatusCache.size >= _ORDER_STATUS_CACHE_MAX) _orderStatusCache.delete(_orderStatusCache.keys().next().value);
     _orderStatusCache.set(key, { res, ts: Date.now() });
     return res;
   });
@@ -157,12 +167,19 @@ export const splitTailoring = (data) => api.post("/tailoring/split", data);
 export const addAddons = (data) => api.post("/addons", data);
 
 const _jobworkCache = new Map();
+const _JOBWORK_CACHE_MAX = 20;
 export const getJobwork = (params) => {
   const key = JSON.stringify(params || {});
   const now = Date.now();
   const hit = _jobworkCache.get(key);
-  if (hit && now - hit.ts < CACHE_TTL.JOBWORK) return Promise.resolve(hit.res);
+  if (hit && now - hit.ts < CACHE_TTL.JOBWORK) {
+    _jobworkCache.delete(key);
+    _jobworkCache.set(key, hit);
+    return Promise.resolve(hit.res);
+  }
   return api.get("/jobwork", { params }).then(res => {
+    _jobworkCache.delete(key);
+    if (_jobworkCache.size >= _JOBWORK_CACHE_MAX) _jobworkCache.delete(_jobworkCache.keys().next().value);
     _jobworkCache.set(key, { res, ts: Date.now() });
     return res;
   });

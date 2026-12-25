@@ -16,6 +16,10 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
+// Rows mounted per render chunk — mobile + desktop trees both render, so
+// unbounded lists double the DOM cost on weak devices.
+const RENDER_PAGE = 100;
+
 
 const STATUS_LABELS = {
   "Pnd": "Pending",
@@ -197,6 +201,25 @@ export default function OrderStatus() {
     );
   }, [rows]);
 
+  // Windowed rendering — only the first `renderCount` rows are mounted.
+  const [renderCount, setRenderCount] = useState(RENDER_PAGE);
+  const sentinelRef = useRef(null);
+  const hasMoreRows = sortedRows.length > renderCount;
+
+  // Reset the window when filters change (not on sort or delivery edits).
+  useEffect(() => { setRenderCount(RENDER_PAGE); }, [customer, orderNo, fromDate, toDate, overdueOnly]);
+
+  // Auto-load the next chunk when the sentinel scrolls near the viewport.
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMoreRows || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) setRenderCount(c => c + RENDER_PAGE);
+    }, { rootMargin: "800px" });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasMoreRows, renderCount]);
+
   return (
     <div data-testid="order-status-page" className="space-y-8 pb-12">
       {/* Header */}
@@ -374,7 +397,7 @@ export default function OrderStatus() {
             <>
             {/* Mobile card view */}
             <div className="md:hidden divide-y divide-border/30">
-              {sortedRows.map((row) => {
+              {sortedRows.slice(0, renderCount).map((row) => {
                 const hasUndelivered = (row.tailoring_pending || 0) + (row.tailoring_stitched || 0) > 0;
                 const isOverdue = hasUndelivered && row.latest_delivery_date && row.latest_delivery_date !== "N/A" && row.latest_delivery_date < today;
                 return (
@@ -470,7 +493,7 @@ export default function OrderStatus() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/30">
-              {sortedRows.map((row) => {
+              {sortedRows.slice(0, renderCount).map((row) => {
                 const hasUndelivered = (row.tailoring_pending || 0) + (row.tailoring_stitched || 0) > 0;
                 const isOverdue = hasUndelivered && row.latest_delivery_date && row.latest_delivery_date !== "N/A" && row.latest_delivery_date < today;
                 return (
@@ -576,6 +599,24 @@ export default function OrderStatus() {
             </tbody>
           </table>
         </div>
+
+        {/* Load-more sentinel — auto-loads via IntersectionObserver,
+            button is the manual fallback */}
+        {hasMoreRows && (
+          <div ref={sentinelRef} className="flex flex-col items-center gap-3 py-8">
+            <p className="text-[10px] font-black uppercase tracking-[0.25em] text-muted-foreground">
+              Showing {renderCount} of {sortedRows.length} orders
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setRenderCount(c => c + RENDER_PAGE)}
+              className="h-9 px-6 text-[10px] font-black uppercase tracking-widest rounded-xl"
+            >
+              Load more
+            </Button>
+          </div>
+        )}
         </>
           )}
         </CardContent>
