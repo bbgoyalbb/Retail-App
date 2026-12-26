@@ -18,6 +18,53 @@ from .models import SettlementRequest, SettlementEditRequest
 
 router = APIRouter()
 
+
+def _distribute_by_pending(pendings: List[float], total_to_pay: float) -> List[float]:
+    """Distribute ``total_to_pay`` across items pro-rata by signed pending.
+
+    ``pendings`` may mix positive (customer owes) and negative (goods-return
+    credit) balances; shares carry the pending's sign so credits are consumed
+    proportionally. Returned shares always sum exactly to ``total_to_pay``.
+
+    Full settlement (``sum(pendings) == total_to_pay``) returns the pendings
+    themselves so every balance zeroes exactly. The rounding residual of a
+    partial/over payment lands on the largest absolute pending to minimise
+    distortion.
+    """
+    pends = [round_money(p) for p in pendings]
+    n = len(pends)
+    if n == 0:
+        return []
+
+    total = round_money(sum(pends))
+    target = round_money(total_to_pay)
+
+    if total == target:
+        # Full settlement — each share equals the item's pending, zeroing it.
+        return list(pends)
+    if total == 0:
+        # Degenerate: non-zero pendings summing to zero with a non-zero
+        # allotment — split evenly rather than dividing by zero.
+        base = round_money(target / n)
+        shares = [base] * n
+        shares[-1] = round_money(target - base * (n - 1))
+        return shares
+
+    shares = []
+    running = 0.0
+    for p in pends:
+        share = round_money((p / total) * target)
+        shares.append(share)
+        running = round_money(running + share)
+
+    residual = round_money(target - running)
+    if residual != 0:
+        idx = max(range(n), key=lambda i: abs(pends[i]))
+        shares[idx] = round_money(shares[idx] + residual)
+
+    return shares
+
+
 @router.get("/settlements/balances")
 async def get_settlement_balances(db: AsyncIOMotorDatabase = Depends(get_db), name: Optional[str] = None, ref: Optional[str] = None, current_user: dict = Depends(get_current_user_dep)):
     if not ref:
@@ -89,8 +136,6 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
     shared_bulk_ops: list = []
 
     def collect_pro_rata(pay_mode_field, pay_date_field, received_field, pending_field, total_to_pay):
-        amount_field = pending_field.replace("_pending", "_amount")
-
         def apply_share(item, share):
             existing_received = round_money(item.get(received_field, 0))
             new_received = round_money(existing_received + share)
@@ -99,56 +144,28 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
                 pay_date_field: req.payment_date,
                 received_field: new_received,
                 pending_field: new_balance,
-                pay_mode_field: f"Settled - {modes_str}",
+                # Label by resulting state: any non-zero received counts as
+                # Settled, pending-only stays Pending, zeroed becomes N/A —
+                # a zero-share item must not be falsely marked Settled.
+                pay_mode_field: build_payment_mode_label(req.payment_modes, new_balance, new_received),
             }
             shared_bulk_ops.append(UpdateOne({"id": item["id"]}, {"$set": update}))
 
-        if total_to_pay < 0:
-            # Credit settlement (refund/adjustment): distribute the payout across
-            # every unsettled item with a non-zero pending of either sign, weighted
-            # by pending so a full settlement zeroes each balance exactly.
-            eligible = [i for i in all_items
-                        if round_money(i.get(pending_field, 0)) != 0
-                        and not str(i.get(pay_mode_field, "")).startswith("Settled")]
-            if not eligible:
-                return
-            total_weight = sum(round_money(i.get(pending_field, 0)) for i in eligible)
-            if round_money(total_weight) == round_money(total_to_pay):
-                # Full credit settlement — each share equals the item's pending, zeroing it exactly
-                shares = [round_money(i.get(pending_field, 0)) for i in eligible]
-            elif total_weight == 0:
-                shares = [round_money(total_to_pay / len(eligible))] * len(eligible)
-            else:
-                shares = []
-                running_paid = 0
-                for idx, item in enumerate(eligible):
-                    weight = round_money(item.get(pending_field, 0))
-                    if idx == len(eligible) - 1:
-                        shares.append(round_money(total_to_pay - running_paid))
-                    else:
-                        share = round_money((weight / total_weight) * total_to_pay)
-                        running_paid += share
-                        shares.append(share)
-            for item, share in zip(eligible, shares):
-                apply_share(item, share)
-            return
-
-        # Fix: Include items with pending amount > 0 even if amount_field is 0 (for fabric-only items)
-        eligible = [i for i in all_items if (round_money(i.get(amount_field, 0)) > 0 or round_money(i.get(pending_field, 0)) > 0) and not str(i.get(pay_mode_field, "")).startswith("Settled")]
+        # Every unsettled item with a non-zero pending of EITHER sign is
+        # eligible — return/credit articles carry negative pending and must
+        # participate so a full settlement zeroes them exactly like positive
+        # balances. Signed-pending weighting makes shares sum to the allotment
+        # while preserving each item's sign (credit consumed proportionally).
+        eligible = [i for i in all_items
+                    if round_money(i.get(pending_field, 0)) != 0
+                    and not str(i.get(pay_mode_field, "")).startswith("Settled")]
         if not eligible:
             return
 
-        total_weight = sum(round_money(i.get(amount_field, 0)) for i in eligible)
-        running_paid = 0
-
-        for idx, item in enumerate(eligible):
-            weight = round_money(item.get(amount_field, 0))
-            if idx == len(eligible) - 1:
-                share = round_money(total_to_pay - running_paid)
-            else:
-                share = round_money((weight / total_weight) * total_to_pay) if total_weight > 0 else 0
-                running_paid += share
-
+        shares = _distribute_by_pending(
+            [i.get(pending_field, 0) for i in eligible], total_to_pay
+        )
+        for item, share in zip(eligible, shares):
             apply_share(item, share)
 
     if req.allot_fabric != 0:
