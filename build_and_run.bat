@@ -30,7 +30,7 @@ echo.
 :: ---- Step 0: Ensure JWT_SECRET_KEY and host metadata exist in .env ----
 if not exist "%ENV_FILE%" (
     echo [0/4] Creating backend\.env with default DB and security values...
-    powershell -Command "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create(); $bytes = New-Object byte[] 32; $rng.GetBytes($bytes); $key = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''; $content = @('MONGO_URL=mongodb://localhost:27017','DB_NAME=retail_book','DEBUG=false','STATIC_IPS=59.144.172.176','JWT_SECRET_KEY=' + $key) -join [Environment]::NewLine; [System.IO.File]::WriteAllText('%ENV_FILE%', $content, [System.Text.UTF8Encoding]::new($false))"
+    powershell -Command "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create(); $bytes = New-Object byte[] 32; $rng.GetBytes($bytes); $key = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''; $content = @('MONGO_URL=mongodb://localhost:27017','DB_NAME=retail_book','DEBUG=false','APP_HOSTS=localhost,127.0.0.1,59.144.172.176','CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,https://59.144.172.176:3000,https://59.144.172.176:8001','STATIC_IPS=59.144.172.176','JWT_SECRET_KEY=' + $key) -join [Environment]::NewLine; [System.IO.File]::WriteAllText('%ENV_FILE%', $content, [System.Text.UTF8Encoding]::new($false))"
     echo [0/4] .env created.
 ) else (
     findstr /i "JWT_SECRET_KEY" "%ENV_FILE%" >nul 2>&1
@@ -167,7 +167,9 @@ echo [4/5] Checking MongoDB service status...
 sc query MongoDB >nul 2>&1
 if errorlevel 1 (
     echo [WARN] MongoDB service not found. Attempting to start MongoDB directly...
-    start "" mongod --dbpath "C:\data\db" --logpath "C:\data\db\mongod.log" >nul 2>&1
+    if not exist "D:\MongoDB\data" mkdir "D:\MongoDB\data"
+    if not exist "D:\MongoDB\log" mkdir "D:\MongoDB\log"
+    start "" "C:\Program Files\MongoDB\Server\9.0\bin\mongod.exe" --dbpath "D:\MongoDB\data" --logpath "D:\MongoDB\log\mongod.log" --port 27017 --bind_ip 127.0.0.1 >nul 2>&1
     if errorlevel 1 (
         echo [ERROR] Could not start MongoDB. Please ensure MongoDB is installed and running.
         echo        You can start it manually: net start MongoDB

@@ -16,7 +16,7 @@ if not exist "%PYTHON%" set "PYTHON=py"
 
 :: ---- Ensure JWT_SECRET_KEY and host metadata in .env ----
 if not exist "%ENV_FILE%" (
-    powershell -Command "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create(); $bytes = New-Object byte[] 32; $rng.GetBytes($bytes); $key = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''; $content = @('MONGO_URL=mongodb://localhost:27017','DB_NAME=retail_book','DEBUG=false','STATIC_IPS=59.144.172.176','JWT_SECRET_KEY=' + $key) -join [Environment]::NewLine; [System.IO.File]::WriteAllText('%ENV_FILE%', $content, [System.Text.UTF8Encoding]::new($false))"
+    powershell -Command "$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create(); $bytes = New-Object byte[] 32; $rng.GetBytes($bytes); $key = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''; $content = @('MONGO_URL=mongodb://localhost:27017','DB_NAME=retail_book','DEBUG=false','APP_HOSTS=localhost,127.0.0.1,59.144.172.176','CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,https://59.144.172.176:3000,https://59.144.172.176:8001','STATIC_IPS=59.144.172.176','JWT_SECRET_KEY=' + $key) -join [Environment]::NewLine; [System.IO.File]::WriteAllText('%ENV_FILE%', $content, [System.Text.UTF8Encoding]::new($false))"
     echo [INFO] Created backend\.env with new default values.
 ) else (
     findstr /i "JWT_SECRET_KEY" "%ENV_FILE%" >nul 2>&1

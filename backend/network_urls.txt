@@ -1,6 +1,7 @@
 Retail access URLs
 
-LAN / same Wi-Fi: https://192.168.31.17:8001/
-LAN API: https://192.168.31.17:8001/
-Public / static IP: not configured yet
-Public API: not configured yet
+LAN / same Wi-Fi: https://192.168.31.7:3000/
+LAN API: https://192.168.31.7:8001/
+Public / static IP: 59.144.172.176
+Public frontend: https://59.144.172.176:3000/
+Public API: https://59.144.172.176:8001/

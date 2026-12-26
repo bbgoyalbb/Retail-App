@@ -586,6 +586,15 @@ uploads_dir = ROOT_DIR / "static" / "uploads"
 uploads_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
 
+@app.get("/health", tags=["Health"])
+async def health_check():
+    try:
+        await db.command("ping")
+        return {"status": "ok", "database": "connected"}
+    except Exception as exc:
+        return JSONResponse({"status": "error", "database": str(exc)}, status_code=503)
+
+
 build_dir = ROOT_DIR.parent / "frontend" / "build"
 static_dir = build_dir / "static"
 if static_dir.exists():
@@ -599,14 +608,5 @@ if static_dir.exists():
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str):
         return FileResponse(str(build_dir / "index.html"))
-
-
-@app.get("/health", tags=["Health"])
-async def health_check():
-    try:
-        await db.command("ping")
-        return {"status": "ok", "database": "connected"}
-    except Exception as exc:
-        return JSONResponse({"status": "error", "database": str(exc)}, status_code=503)
 
 

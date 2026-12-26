@@ -8,8 +8,8 @@ Covers three audit dimensions:
   3. Security       — auth enforcement, role guards, token revocation, rate limiting
 
 Usage:
-  python tests/backend_audit.py                                   # defaults (https://192.168.31.17:8001/api)
-  python tests/backend_audit.py https://192.168.31.17:8001/api admin admin123
+  python tests/backend_audit.py                                   # defaults (https://192.168.31.7:8001/api)
+  python tests/backend_audit.py https://192.168.31.7:8001/api admin admin123
 
 Creates temporary test data and cleans it up afterwards.
 """
@@ -682,7 +682,7 @@ def print_report(a: Audit) -> int:
 # ──────────────────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    base_url  = sys.argv[1] if len(sys.argv) > 1 else "https://192.168.31.17:8001/api"
+    base_url  = sys.argv[1] if len(sys.argv) > 1 else "https://192.168.31.7:8001/api"
     username  = sys.argv[2] if len(sys.argv) > 2 else "admin"
     password  = sys.argv[3] if len(sys.argv) > 3 else "admin123"
     mgr_pass  = sys.argv[4] if len(sys.argv) > 4 else "AuditMgr@2026"

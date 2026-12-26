@@ -11,6 +11,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from network_config import build_ssl_subject_alt_names
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parent / ".env")
 
 out_dir = Path(__file__).parent
 ORG_NAME = os.getenv("FIRM_NAME", "Retail Business")
