@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fmt, todayLocalISO } from "@/lib/fmt";
+import { dataEvents } from "@/lib/dataEvents";
 
 function MoveDialog({ title, onConfirm, onCancel, fields, karigars }) {
   const [values, setValues] = useState({});
@@ -304,15 +305,21 @@ export default function JobWork() {
     });
   }, [tab, orderFilter, dateFilter, deliveryFilter]); // Remove toast dependency
 
-  useEffect(() => {
+  const loadFilters = useCallback(() => {
     getJobworkFilters()
       .then(res => setFilters(res.data))
       .catch((err) => {
         console.error("Failed to load jobwork filters", err);
         setFilters({ order_nos: [], dates: [], delivery_dates: [] });
       });
-  }, []); // Remove toast dependency
+  }, []);
+  useEffect(() => { loadFilters(); }, [loadFilters]);
   useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    const handler = () => { loadData(); loadFilters(); };
+    dataEvents.addEventListener("data:changed", handler);
+    return () => dataEvents.removeEventListener("data:changed", handler);
+  }, [loadData, loadFilters]);
   useEffect(() => {
     getSettings().then(res => setSettings(res.data)).catch(() => setSettings({ karigars: [] }));
   }, []);
