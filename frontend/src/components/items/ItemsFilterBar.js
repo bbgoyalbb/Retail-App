@@ -34,7 +34,7 @@ export default function ItemsFilterBar({
 
   return (
     <div className="flex-shrink-0 bg-background border-b border-border/50 sticky top-0 z-20">
-      {/* Row 1: sort left + tabs right */}
+      {/* Single row: sort + search + filters + tabs */}
       <div className="flex items-center gap-2 px-4 py-3">
         <div className="flex items-center gap-1 flex-shrink-0">
           <Button
@@ -48,28 +48,6 @@ export default function ItemsFilterBar({
           </Button>
         </div>
 
-        <div className="flex-1" />
-
-        <div className="flex items-center gap-1 bg-muted/30 border border-border/50 rounded-full p-1 overflow-x-auto no-scrollbar flex-shrink-0">
-          {SETTLE_TABS.map(t => (
-            <button
-              key={t.k}
-              onClick={() => { setSettleTab(t.k); setSelectedRefs(new Set()); }}
-              className={cn(
-                "px-4 py-1 text-[11px] font-semibold rounded-full transition-colors whitespace-nowrap flex-shrink-0",
-                settleTab === t.k 
-                  ? "bg-primary text-primary-foreground shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-background/50"
-              )}
-            >
-              {t.l}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Row 2: search bar + filter toggle */}
-      <div className="flex items-center gap-3 px-4 pb-3">
         <div className="relative flex-1 min-w-0 group">
           <MagnifyingGlass size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary transition-colors pointer-events-none" aria-hidden="true" />
           <input
@@ -90,13 +68,13 @@ export default function ItemsFilterBar({
             </button>
           )}
         </div>
-        
+
         <Button
-          variant={showFilters || hasAdvancedFilters ? "default" : "outline"}
+          variant={showFilters ? "default" : "outline"}
           size="sm"
           onClick={() => setShowFilters(f => !f)}
           className={cn(
-            "h-9 px-3 gap-2 text-xs",
+            "h-9 px-3 gap-2 text-xs flex-shrink-0",
             hasAdvancedFilters && !showFilters && "border-primary text-primary"
           )}
         >
@@ -112,7 +90,7 @@ export default function ItemsFilterBar({
             variant="ghost"
             size="icon"
             onClick={clearSearch}
-            className="h-9 w-9 text-destructive hover:bg-destructive/10"
+            className="h-9 w-9 text-destructive hover:bg-destructive/10 flex-shrink-0"
             aria-label="Clear all filters"
           >
             <X size={16} aria-hidden="true" />
@@ -122,11 +100,28 @@ export default function ItemsFilterBar({
         {message && (
           <Badge 
             variant={message.type === "success" ? "success" : "destructive"}
-            className="h-9 px-3"
+            className="h-9 px-3 flex-shrink-0"
           >
             {message.text}
           </Badge>
         )}
+
+        <div className="flex items-center gap-1 bg-muted/30 border border-border/50 rounded-full p-1 overflow-x-auto no-scrollbar flex-shrink-0 max-w-[50%]">
+          {SETTLE_TABS.map(t => (
+            <button
+              key={t.k}
+              onClick={() => { setSettleTab(t.k); setSelectedRefs(new Set()); }}
+              className={cn(
+                "px-4 py-1 text-[11px] font-semibold rounded-full transition-colors whitespace-nowrap flex-shrink-0",
+                settleTab === t.k 
+                  ? "bg-primary text-primary-foreground shadow-sm" 
+                  : "text-muted-foreground hover:text-foreground hover:bg-background/50"
+              )}
+            >
+              {t.l}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Filter panel */}
