@@ -3,6 +3,7 @@ import { DatePickerInput } from "@/components/DatePickerInput";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "@/components/ThemeProvider";
 import { getRevenueReport, getCustomerReport, getSummaryReport, exportExcelUrl, invalidateReportsCache } from "@/api";
+import { dataEvents } from "@/lib/dataEvents";
 import { fmt, toLocalISODate } from "@/lib/fmt";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line } from "recharts";
 import { ChartBar, Users, TrendUp, Warning, DownloadSimple, Printer, CaretDown, Calendar, ArrowsClockwise, CurrencyDollar, Package } from "@phosphor-icons/react";
@@ -160,6 +161,13 @@ export default function Reports() {
     };
     loadReports();
   }, [period, dateFrom, dateTo, tab, toast, refreshKey]);
+
+  // Re-fetch when any API write completes (bills, settlements, job work…)
+  useEffect(() => {
+    const handler = () => setRefreshKey(k => k + 1);
+    dataEvents.addEventListener("data:changed", handler);
+    return () => dataEvents.removeEventListener("data:changed", handler);
+  }, []);
 
   return (
     <div data-testid="reports-page" className="space-y-8 pb-12">

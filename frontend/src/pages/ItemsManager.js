@@ -26,6 +26,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { buildGrouped, isOrderSettled } from "@/lib/groupedOrders";
+import { dataEvents } from "@/lib/dataEvents";
 
 // Virtual list row component
 const Row = ({ index, style, data }) => {
@@ -978,6 +979,15 @@ export default function ItemsManager() {
       if (listRef.current) listRef.current.scrollTo(savedScroll);
     }, 0);
   }, [isSearchMode, loadData, runSearch, selectedRefs, searchPage]);
+
+  // Auto-refresh whenever any API write completes elsewhere (settlement panel,
+  // detail pane, another tab) — keeps the order list in sync without a manual
+  // refresh press.
+  useEffect(() => {
+    const handler = () => { refreshVisibleOrders(); };
+    dataEvents.addEventListener("data:changed", handler);
+    return () => dataEvents.removeEventListener("data:changed", handler);
+  }, [refreshVisibleOrders]);
 
   const handleGroupChanged = async () => {
     // Refresh items data when groups are changed

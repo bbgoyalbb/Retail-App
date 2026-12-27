@@ -1,6 +1,7 @@
 import axios from "axios";
 import { CACHE_TTL, PAGINATION } from "@/lib/constants";
 import { isSessionValid, clearSession } from "@/lib/security";
+import { invalidate } from "@/lib/dataEvents";
 
 // Backend URL configuration (Fix 4.4)
 // Use an explicit backend URL when configured; otherwise keep the current host
@@ -24,24 +25,17 @@ api.interceptors.request.use(
 );
 
 // Normalize error messages from backend detail field
-// Prefixes of API paths whose mutations change items/advances data — any
-// successful write to these invalidates the items & advances read caches so
-// pages never serve stale order data after a bill/settlement/edit.
-const _ITEMS_DATA_WRITE_PREFIXES = [
-  "/items", "/advances", "/bills", "/settlements", "/tailoring",
-  "/addons", "/jobwork", "/daybook/tally", "/labour", "/orders/deliver",
-  "/import", "/restore", "/db/",
-];
 api.interceptors.response.use(
   (res) => {
     if (res.config.method && res.config.method !== "get") {
+      // Any successful write may change items/advances/orders/etc. — clear
+      // every read cache so refreshes and remounts always see fresh data,
+      // and notify mounted pages to reload. /auth/* (login, download tokens)
+      // changes no business data; /daybook/tally is applied optimistically.
       const p = res.config.url || "";
-      if (_ITEMS_DATA_WRITE_PREFIXES.some(prefix => p.startsWith(prefix))) {
-        invalidateItemsCache();
-        invalidateAdvancesCache();
-        invalidateOrderStatusCache();
-        invalidateJobworkCache();
-        invalidateReportsCache();
+      invalidateAllCaches();
+      if (!p.startsWith("/auth/") && !p.startsWith("/daybook/tally")) {
+        invalidate("data:changed");
       }
     }
     return res;

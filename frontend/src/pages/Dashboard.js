@@ -108,6 +108,13 @@ export default function Dashboard() {
     return () => { document.removeEventListener("visibilitychange", handleVisibility); dataEvents.removeEventListener("dashboard", handler); };
   }, [fetchData]);
 
+  // Silent reload after any API write (bills, settlements, advances…)
+  useEffect(() => {
+    const handler = () => fetchData(true);
+    dataEvents.addEventListener("data:changed", handler);
+    return () => dataEvents.removeEventListener("data:changed", handler);
+  }, [fetchData]);
+
   if (loading) {
     return (
       <div className="space-y-8">

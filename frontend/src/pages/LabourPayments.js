@@ -58,7 +58,11 @@ export default function LabourPayments() {
   useEffect(() => {
     const handler = () => loadData();
     dataEvents.addEventListener("labour", handler);
-    return () => dataEvents.removeEventListener("labour", handler);
+    dataEvents.addEventListener("data:changed", handler);
+    return () => {
+      dataEvents.removeEventListener("labour", handler);
+      dataEvents.removeEventListener("data:changed", handler);
+    };
   }, [loadData]);
 
   const toggleSelect = (id) => {

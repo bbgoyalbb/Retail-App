@@ -617,6 +617,10 @@ export default function Daybook() {
       .finally(() => setLoading(false));
   }, [dateFilter]); // Remove toast dependency
 
+  const loadDates = useCallback(() => {
+    getDaybookDates().then(res => setDates(res.data)).catch(() => {});
+  }, []);
+
   const initialLoadDone = useRef(false);
   useEffect(() => {
     getDaybookDates().then(res => {
@@ -638,10 +642,16 @@ export default function Daybook() {
   useEffect(() => {
     if (!initialLoadDone.current) { initialLoadDone.current = true; return; }
     loadData();
-    const handler = () => loadData();
+    // Reload the date list too — new transactions can create entries on
+    // dates that weren't in the list when the page mounted.
+    const handler = () => { loadData(); loadDates(); };
     dataEvents.addEventListener("daybook", handler);
-    return () => dataEvents.removeEventListener("daybook", handler);
-  }, [loadData]);
+    dataEvents.addEventListener("data:changed", handler);
+    return () => {
+      dataEvents.removeEventListener("daybook", handler);
+      dataEvents.removeEventListener("data:changed", handler);
+    };
+  }, [loadData, loadDates]);
 
   const handleCategoryTally = async (ref, date, category, action) => {
     await tallyEntries({ entry_ids: [ref], date, category, action });
@@ -748,7 +758,7 @@ export default function Daybook() {
           <h1 className="font-heading text-3xl sm:text-4xl font-black tracking-tight text-primary truncate">Daybook</h1>
           <p className="text-sm sm:text-base text-muted-foreground mt-1 font-medium line-clamp-2">Daily transaction reconciliation and tallying engine</p>
         </div>
-        <Button variant="outline" size="icon" onClick={() => { invalidateDaybookDatesCache(); loadData(); }} disabled={loading} className="rounded-full shadow-sm hover:rotate-180 transition-transform duration-300">
+        <Button variant="outline" size="icon" onClick={() => { invalidateDaybookDatesCache(); loadDates(); loadData(); }} disabled={loading} className="rounded-full shadow-sm hover:rotate-180 transition-transform duration-300">
           <ArrowsClockwise size={20} className={loading ? "animate-spin text-primary" : ""} />
         </Button>
       </div>

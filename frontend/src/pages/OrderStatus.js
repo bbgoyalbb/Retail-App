@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { getCustomers, getOrderStatus, markOrderDelivered, updateItem, getItems, invalidateOrderStatusCache } from "@/api";
 import { fmt, todayLocalISO } from "@/lib/fmt";
+import { dataEvents } from "@/lib/dataEvents";
 import { DatePickerInput } from "@/components/DatePickerInput";
 import { 
   ClipboardText, MagnifyingGlass, CheckCircle, Warning, 
@@ -114,7 +115,11 @@ export default function OrderStatus() {
     loadData();
     const handler = () => loadData();
     window.addEventListener("order:updated", handler);
-    return () => window.removeEventListener("order:updated", handler);
+    dataEvents.addEventListener("data:changed", handler);
+    return () => {
+      window.removeEventListener("order:updated", handler);
+      dataEvents.removeEventListener("data:changed", handler);
+    };
   }, [customer, orderNo, fromDate, toDate, overdueOnly, loadData]);
 
   /**
