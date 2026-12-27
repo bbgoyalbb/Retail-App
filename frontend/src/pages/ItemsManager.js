@@ -577,7 +577,9 @@ export default function ItemsManager() {
 
   const refs = useMemo(() => {
     const source = Object.values(activeGroups || {});
-    const filtered = isSearchMode ? source.filter(Boolean) : source.filter(g => {
+    // Tab filter applies in both normal and search mode — filters narrow the
+    // result set, tabs still partition it by settlement/awaiting status.
+    const filtered = source.filter(g => {
       if (!g || !g.ref) return false;
       if (settleTab === "unsettled") return !settledMap[g.ref];
       if (settleTab === "settled")   return settledMap[g.ref] && g.items.length > 0;
