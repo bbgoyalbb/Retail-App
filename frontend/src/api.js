@@ -231,6 +231,21 @@ export const editSettlement = (data) => api.post("/settlements/edit", data)
     return res;
   });
 
+export const convertSettlementToAdvance = (data) => api.post("/settlements/convert-advance", data)
+  .then(res => {
+    invalidateDashboardCache();
+    invalidateCustomersCache();
+    return res;
+  });
+
+export const deleteSettlement = (data) => api.post("/settlements/delete", data)
+  .then(res => {
+    invalidateDashboardCache();
+    invalidateCustomersCache();
+    invalidateAdvancesCache();
+    return res;
+  });
+
 export const getDaybook = (params) => api.get("/daybook", { params });
 let _daybookDatesCache = null;
 let _daybookDatesCacheTime = 0;

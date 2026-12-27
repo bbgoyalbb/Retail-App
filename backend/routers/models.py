@@ -117,6 +117,15 @@ class SettlementEditRequest(BaseModel):
     payment_modes: List[str]
     amount_received: float = 0  # Corrected total fresh payment for the settled order
 
+class SettlementConvertRequest(BaseModel):
+    ref: str
+    customer_name: Optional[str] = None
+    amount: float = 0  # Amount of settled receipts to convert back into advance credit
+
+class SettlementDeleteRequest(BaseModel):
+    ref: str
+    customer_name: Optional[str] = None
+
 class TallyRequest(BaseModel):
     entry_ids: List[str]
     category: str

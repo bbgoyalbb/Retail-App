@@ -14,7 +14,7 @@ from .deps import get_db, get_current_user_dep
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
 import auth as auth_module
 from auth import audit_log
-from .models import SettlementRequest, SettlementEditRequest
+from .models import SettlementRequest, SettlementEditRequest, SettlementConvertRequest, SettlementDeleteRequest
 
 router = APIRouter()
 
@@ -181,6 +181,12 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
         await db.items.bulk_write(shared_bulk_ops, ordered=False)
 
     if req.allot_advance > 0:
+        # A submission with only an advance allotment is a standalone advance
+        # (not settlement-linked), so tag it differently — settlement delete
+        # must not remove it.
+        cats_zero = all(round_money(v) == 0 for v in (
+            req.allot_fabric, req.allot_tailoring, req.allot_embroidery, req.allot_addon
+        ))
         adv = {
             "id": str(uuid.uuid4()),
             "date": req.payment_date,
@@ -189,6 +195,7 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
             "amount": req.allot_advance,
             "mode": modes_str,
             "tally": False,
+            "source": "advance" if cats_zero else "settlement",
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
         await db.advances.insert_one(adv)
@@ -433,6 +440,202 @@ async def edit_settlement(req: SettlementEditRequest, db: AsyncIOMotorDatabase =
     })
 
     return {"message": "Settlement updated successfully"}
+
+
+def _collect_settled_cats(items):
+    """Return ({cat_key: [items]}, {pay_dates}) for categories in Settled state."""
+    cat_data = {}
+    old_dates = set()
+    for cat in _SETTLE_CATS:
+        eligible = _settled_items_for_cat(items, cat)
+        if eligible:
+            cat_data[cat[0]] = eligible
+            d = _date_counter(eligible, cat[5])
+            if d:
+                old_dates.add(d)
+    return cat_data, old_dates
+
+
+@router.post("/settlements/convert-advance")
+async def convert_settlement_to_advance(req: SettlementConvertRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    """Move part/all of a settled order's received money back into advance credit.
+
+    Reverses the settlement receipt pro-rata across settled categories and
+    items: received decreases, pending increases (pending + received = amount
+    is preserved), and items whose received reaches zero flip back to
+    Pending/N/A. An advances doc is created carrying the original
+    settlement's payment modes and latest settlement date.
+    """
+    amount = round_money(req.amount)
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be greater than zero")
+
+    items = await db.items.find({"ref": req.ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500)
+    cat_data, old_dates = _collect_settled_cats(items)
+    if not cat_data:
+        raise HTTPException(status_code=400, detail="No settled categories found for this order")
+
+    # Only positive receipts can be converted back to advance
+    cat_received = {}
+    for cat in _SETTLE_CATS:
+        key, _, rec_f, _, _, _ = cat
+        if key not in cat_data:
+            continue
+        cat_received[key] = round_money(sum(
+            round_money(i.get(rec_f, 0)) for i in cat_data[key]
+            if round_money(i.get(rec_f, 0)) > 0
+        ))
+    total_received = round_money(sum(cat_received.values()))
+    if total_received <= 0:
+        raise HTTPException(status_code=400, detail="No received amount available to convert")
+    if amount > total_received + 0.01:
+        raise HTTPException(status_code=400,
+            detail=f"Cannot convert ₹{amount:.2f}: only ₹{total_received:.2f} was received in settlements")
+
+    # Distribute the conversion across categories pro-rata by positive received
+    pos_cats = [k for k, v in cat_received.items() if v > 0]
+    cat_alloc = {}
+    running = 0.0
+    for idx, key in enumerate(pos_cats):
+        if idx == len(pos_cats) - 1:
+            cat_alloc[key] = round_money(amount - running)
+        else:
+            share = round_money((cat_received[key] / total_received) * amount)
+            cat_alloc[key] = share
+            running = round_money(running + share)
+
+    bulk_ops = []
+    for cat in _SETTLE_CATS:
+        key, _, rec_f, pend_f, mode_f, date_f = cat
+        alloc = cat_alloc.get(key, 0)
+        if not alloc:
+            continue
+        # Only items with positive received participate; zero/negative
+        # received items keep their settled state untouched.
+        eligible = [i for i in cat_data[key] if round_money(i.get(rec_f, 0)) > 0]
+        if not eligible:
+            continue
+        shares = _distribute_by_pending(
+            [i.get(rec_f, 0) for i in eligible], alloc
+        )
+        for item, share in zip(eligible, shares):
+            w = round_money(item.get(rec_f, 0))
+            new_received = round_money(w - share)
+            if new_received < 0 and new_received > -0.01:
+                new_received = 0.0
+            new_pending = round_money(round_money(item.get(pend_f, 0)) + share)
+            update = {rec_f: new_received, pend_f: new_pending}
+            if new_received == 0:
+                # Fully un-settled — drop the Settled label and pay date
+                update[mode_f] = "Pending" if round_money(new_pending) != 0 else "N/A"
+                update[date_f] = "N/A"
+            bulk_ops.append(UpdateOne({"id": item["id"]}, {"$set": update}))
+
+    if bulk_ops:
+        await db.items.bulk_write(bulk_ops, ordered=False)
+
+    # Advance entry carries the original settlement's modes and latest pay date
+    mode_parts = []
+    for cat in _SETTLE_CATS:
+        if cat[0] not in cat_data:
+            continue
+        for i in cat_data[cat[0]]:
+            m = str(i.get(cat[4]) or "")
+            if m.startswith("Settled - "):
+                for part in m[len("Settled - "):].split(","):
+                    part = part.strip()
+                    if part and part not in mode_parts:
+                        mode_parts.append(part)
+    adv = {
+        "id": str(uuid.uuid4()),
+        "date": max(old_dates) if old_dates else date.today().isoformat(),
+        "name": req.customer_name or "",
+        "ref": req.ref,
+        "amount": amount,
+        "mode": ", ".join(mode_parts) if mode_parts else "Cash",
+        "tally": False,
+        "source": "conversion",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.advances.insert_one(adv)
+
+    await audit_log(db, "settlement_convert_advance", current_user, "bill", req.ref, {
+        "amount": amount,
+        "items_updated": len(bulk_ops),
+        "categories": list(cat_data.keys()),
+    })
+
+    return {"message": f"₹{amount:.2f} converted to advance for {req.ref}", "amount": amount}
+
+
+@router.post("/settlements/delete")
+async def delete_settlement(req: SettlementDeleteRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    """Void a settled order's settlement entirely.
+
+    Every settled category reverts to its billed state (received = 0,
+    pending = full amount, pay_mode = Pending/N/A). Settlement-created
+    advance entries and advance-consumption adjustments for the ref are
+    removed so the advance balance is restored. Advances tagged
+    source="conversion" or tally=True are preserved.
+    """
+    items, advances = await asyncio.gather(
+        db.items.find({"ref": req.ref, "cancelled": {"$ne": True}}, {"_id": 0}).to_list(500),
+        db.advances.find({"ref": req.ref}, {"_id": 0}).to_list(500),
+    )
+    cat_data, old_dates = _collect_settled_cats(items)
+    if not cat_data:
+        raise HTTPException(status_code=400, detail="No settled categories found for this order")
+
+    bulk_ops = []
+    for cat in _SETTLE_CATS:
+        key, amt_f, rec_f, pend_f, mode_f, date_f = cat
+        if key not in cat_data:
+            continue
+        for item in cat_data[key]:
+            amount_field = round_money(item.get(amt_f, 0))
+            new_pending = amount_field
+            new_mode = "Pending" if round_money(new_pending) != 0 else "N/A"
+            bulk_ops.append(UpdateOne({"id": item["id"]}, {"$set": {
+                rec_f: 0,
+                pend_f: new_pending,
+                mode_f: new_mode,
+                date_f: "N/A",
+            }}))
+
+    if bulk_ops:
+        await db.items.bulk_write(bulk_ops, ordered=False)
+
+    # Remove settlement-linked advances and advance-consumption adjustments.
+    # Converted advances (source="conversion") are independent customer credit
+    # and are deliberately preserved.
+    adv_ids = []
+    for adv in advances:
+        amt = round_money(adv.get("amount", 0))
+        mode = adv.get("mode", "")
+        src = adv.get("source")
+        if src == "conversion":
+            continue
+        is_adjustment = amt < 0 and mode == "Adjusted"
+        is_settle_adv = (
+            amt > 0 and mode != "Adjusted" and not adv.get("tally")
+            and (src == "settlement" or (src is None and adv.get("date") in old_dates))
+        )
+        if is_adjustment or is_settle_adv:
+            adv_ids.append(adv["id"])
+    if adv_ids:
+        await db.advances.delete_many({"id": {"$in": adv_ids}})
+
+    await audit_log(db, "settlement_delete", current_user, "bill", req.ref, {
+        "categories_reverted": list(cat_data.keys()),
+        "items_reverted": len(bulk_ops),
+        "advances_removed": len(adv_ids),
+    })
+
+    return {
+        "message": f"Settlement deleted for {req.ref}",
+        "items_reverted": len(bulk_ops),
+        "advances_removed": len(adv_ids),
+    }
 
 # ==========================================
 # DAYBOOK

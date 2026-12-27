@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { getBalances, getSettlementDetails, processSettlement, editSettlement, getSettings } from "@/api";
+import { getBalances, getSettlementDetails, processSettlement, editSettlement, convertSettlementToAdvance, deleteSettlement, getSettings } from "@/api";
 import { invalidate } from "@/lib/dataEvents";
 import { fmt, todayLocalISO } from "@/lib/fmt";
 import { DatePickerInput } from "@/components/DatePickerInput";
@@ -33,6 +33,12 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
   const [editAmounts, setEditAmounts] = useState({});
   // Per-ref opt-in for applying settlement corrections: { [ref]: bool }
   const [editInclude, setEditInclude] = useState({});
+  // Per-ref amount to convert back into advance credit: { [ref]: string }
+  const [convertAmounts, setConvertAmounts] = useState({});
+  // Per-ref flag to delete the entire settlement: { [ref]: bool }
+  const [deleteMarks, setDeleteMarks] = useState({});
+  // When true, the whole pool is routed to New Advance boxes — no settlement
+  const [advanceOnly, setAdvanceOnly] = useState(false);
   const [paymentModes, setPaymentModes] = useState(["Cash", "PhonePe", "Google Pay [E]", "Google Pay [S]", "Bank Transfer"]);
   const [loading, setLoading] = useState(true);
 
@@ -135,6 +141,21 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
   const setRefAllot = (ref, field, val) =>
     setAllotments(prev => ({ ...prev, [ref]: { ...prev[ref], [field]: val } }));
 
+  // Move an order's category allocations into its New Advance box
+  const moveToAdvance = (ref) => {
+    setAllotments(prev => {
+      const a = prev[ref] || {};
+      const catSum = ["fabric", "tailoring", "embroidery", "addon"]
+        .reduce((s, k) => s + (parseFloat(a[k]) || 0), 0);
+      const advExisting = parseFloat(a.advance) || 0;
+      const total = Math.round((catSum + advExisting) * 100) / 100;
+      return {
+        ...prev,
+        [ref]: { fabric: "", tailoring: "", embroidery: "", addon: "", advance: total !== 0 ? String(total) : "" },
+      };
+    });
+  };
+
   // ── Auto-distribute across all refs proportionally ──
   const autoDistribute = useCallback((pool) => {
     const p = pool !== undefined ? pool : totalPool;
@@ -179,7 +200,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
   // Auto-distribute "Amount Received" across opted-in settled orders pro-rata
   // by order outstanding. Per-order boxes remain editable afterwards.
   useEffect(() => {
-    if (loading) return;
+    if (loading || advanceOnly) return;
     // Only auto-fill in a pure edit session — if any order still has pending
     // balances, freshPay belongs to the new settlements and edits stay manual.
     const hasPendingWork = orders.some(o => {
@@ -237,10 +258,10 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
       return next;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [freshPay, loading, settleDetails, editInclude, refBalances]);
+  }, [freshPay, loading, settleDetails, editInclude, refBalances, advanceOnly]);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || advanceOnly) return;
     const pool = availableSettlePool();
     if (pool !== 0) autoDistribute(pool);
     else setAllotments(prev => {
@@ -251,7 +272,47 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
       return reset;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [freshPay, useAdvance, loading, editAmounts, editInclude, settleDetails]);
+  }, [freshPay, useAdvance, loading, editAmounts, editInclude, settleDetails, advanceOnly]);
+
+  // Advance-only mode: route the whole fresh-payment pool into each order's
+  // New Advance box, split pro-rata by pending balance (equal split as
+  // fallback). Category boxes and use-advance are bypassed entirely.
+  useEffect(() => {
+    if (!advanceOnly || loading) return;
+    const pool = parseFloat(freshPay) || 0;
+    const weights = orders.map(o => ({
+      ref: o.ref,
+      w: ["fabric", "tailoring", "embroidery", "addon"]
+        .reduce((s, k) => s + (refBalances[o.ref]?.[k] || 0), 0),
+    }));
+    const positive = weights.map((x, i) => ({ ...x, i })).filter(x => x.w > 0);
+    const grand = positive.reduce((s, x) => s + x.w, 0);
+    const shares = {};
+    if (pool !== 0) {
+      if (grand > 0) {
+        let running = 0;
+        positive.forEach((x, idx) => {
+          shares[x.ref] = idx === positive.length - 1
+            ? Math.round(pool - running)
+            : Math.round(pool * (x.w / grand));
+          running += shares[x.ref];
+        });
+      } else {
+        const each = Math.round(pool / orders.length);
+        orders.forEach((o, i) => {
+          shares[o.ref] = i === orders.length - 1 ? pool - each * (orders.length - 1) : each;
+        });
+      }
+    }
+    setAllotments(prev => {
+      const next = { ...prev };
+      orders.forEach(o => {
+        next[o.ref] = { fabric: "", tailoring: "", embroidery: "", addon: "", advance: shares[o.ref] ? String(shares[o.ref]) : "" };
+      });
+      return next;
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [advanceOnly, freshPay, loading, refBalances]);
 
   // ── Settlement edit helpers ──
   const getEditMeta = (ref) => {
@@ -305,18 +366,20 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
     return Math.max(0, fresh - reservedEditFresh()) + (useAdvance ? aggBalances.advance : 0);
   };
 
-  // ── Submit — all settlements in parallel ──
+  // ── Submit — settlements/edits in parallel, convert/delete sequentially ──
   const handleSubmit = async () => {
-    if (Math.abs(totalAlloc) < 0.005 && !orders.some(isEditActive)) { setMessage({ type: "error", text: "Allocate at least some amount" }); return; }
-    if (selectedModes.length === 0) { setMessage({ type: "error", text: "Select at least one payment mode" }); return; }
+    if (Math.abs(totalAlloc) < 0.005 && !hasPendingOps) { setMessage({ type: "error", text: "Allocate at least some amount" }); return; }
 
     const freshPayTotal = parseFloat(freshPay) || 0;
     // Fresh payment reserved by active settlement edits is unavailable to new settlements.
     // A negative Amount Received is a payout — it passes through unclamped (advance can't fund it).
-    const settleFreshPool = freshPayTotal < 0 ? freshPayTotal : Math.max(0, freshPayTotal - reservedEditFresh());
+    const settleFreshPool = advanceOnly
+      ? freshPayTotal
+      : (freshPayTotal < 0 ? freshPayTotal : Math.max(0, freshPayTotal - reservedEditFresh()));
     const orderedFresh = {};
     const orderedAdvance = {};
     const eligible = orders.filter(o => {
+      if (deleteMarks[o.ref]) return false;
       const a = allotments[o.ref] || {};
       return ["fabric","tailoring","embroidery","addon","advance"].some(k => (parseFloat(a[k]) || 0) !== 0);
     });
@@ -347,8 +410,24 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
     eligible.forEach(o => {
       // Advance credit can only fund positive settlements, never a payout
       const refAdvance = Math.max(0, refBalances[o.ref]?.advance || 0);
-      orderedAdvance[o.ref] = (useAdvance && freshNum >= 0) ? Math.round(refAdvance * 100) / 100 : 0;
+      orderedAdvance[o.ref] = (useAdvance && !advanceOnly && freshNum >= 0) ? Math.round(refAdvance * 100) / 100 : 0;
     });
+
+    // Settlement edits for already-settled orders (opted-in AND actually changed);
+    // delete-marked orders are excluded — delete wins over edit/convert.
+    // Advance-only mode suppresses edits entirely: the pool is pure prepayment.
+    const editTargets = advanceOnly ? [] : orders.filter(o => isEditActive(o) && !deleteMarks[o.ref]);
+    // Payment modes are only required when money actually moves through
+    // settlements/edits — convert-to-advance and delete derive modes/date
+    // from the recorded settlement on the backend.
+    if ((eligible.length > 0 || editTargets.length > 0) && selectedModes.length === 0) {
+      setMessage({ type: "error", text: "Select at least one payment mode" });
+      return;
+    }
+    if (pendingDeletes.length > 0 && !window.confirm(
+      `Delete settlement for ${pendingDeletes.map(o => o.ref).join(", ")}? ` +
+      `Settled categories return to pending and settlement advances are removed. This cannot be undone.`
+    )) return;
 
     setSaving(true);
     const track = (p) => p
@@ -365,7 +444,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
         payment_date: payDate,
         payment_modes: selectedModes,
         fresh_payment: freshForOrder,
-        use_advance: useAdvance && freshNum >= 0,
+        use_advance: useAdvance && !advanceOnly && freshNum >= 0,
         advance_amount: advanceForOrder,
         allot_fabric:     parseFloat(a.fabric)    || 0,
         allot_tailoring:  parseFloat(a.tailoring) || 0,
@@ -376,7 +455,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
     });
 
     // Settlement edits for already-settled orders (opted-in AND actually changed)
-    orders.filter(isEditActive).forEach(o => {
+    editTargets.forEach(o => {
       const amtStr = editAmounts[o.ref];
       ops.push(track(editSettlement({
         customer_name: o.name,
@@ -387,16 +466,36 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
       })));
     });
 
-    setSavingProgress({ done: 0, total: ops.length });
+    // Convert-to-advance and delete-settlement run sequentially AFTER the
+    // parallel batch — they read-modify-write the same item docs, so running
+    // them concurrently with edits on the same ref could lose updates.
+    const seqOps = [];
+    pendingConverts.forEach(o => seqOps.push(() =>
+      convertSettlementToAdvance({
+        customer_name: o.name,
+        ref: o.ref,
+        amount: parseFloat(convertAmounts[o.ref]),
+      })
+    ));
+    pendingDeletes.forEach(o => seqOps.push(() =>
+      deleteSettlement({ customer_name: o.name, ref: o.ref })
+    ));
+
+    const totalOps = ops.length + seqOps.length;
+    setSavingProgress({ done: 0, total: totalOps });
     const results = await Promise.allSettled(ops);
-    const failed = results.filter(r => r.status === "rejected").length;
+    let seqFailed = 0;
+    for (const fn of seqOps) {
+      try { await track(fn()); } catch (e) { seqFailed++; }
+    }
+    const failed = results.filter(r => r.status === "rejected").length + seqFailed;
     invalidate("dashboard");
     invalidate("daybook");
     if (failed > 0) {
       setMessage({ type: "error", text: `${failed} operation(s) failed. Rest processed.` });
       setSaving(false);
     } else {
-      setMessage({ type: "success", text: `${ops.length} operation(s) processed!` });
+      setMessage({ type: "success", text: `${totalOps} operation(s) processed!` });
       setSaving(false); // Critical: Reset before closing
       onSuccess?.();
       setTimeout(() => onClose(), 1400);
@@ -404,7 +503,13 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
   };
 
   const isMulti = orders.length > 1;
-  const hasPendingEdits = orders.some(isEditActive);
+  const hasPendingEdits = !advanceOnly && orders.some(o => isEditActive(o) && !deleteMarks[o.ref]);
+  const pendingDeletes = orders.filter(o => deleteMarks[o.ref]);
+  const pendingConverts = orders.filter(o => !deleteMarks[o.ref] && (parseFloat(convertAmounts[o.ref]) || 0) > 0);
+  const hasPendingOps = hasPendingEdits || pendingConverts.length > 0 || pendingDeletes.length > 0;
+  // Payment modes are required only when money moves through settlements or
+  // settlement edits — convert/delete derive modes from the recorded settlement.
+  const needsModes = Math.abs(totalAlloc) >= 0.005 || hasPendingEdits;
   const trapRef = useFocusTrap(true);
 
   return (
@@ -468,17 +573,28 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
 
               {/* Use Advance */}
               {aggBalances.advance > 0 && (
-                <label className="flex items-center gap-3 cursor-pointer p-2.5 rounded-sm hover:bg-[var(--bg)] transition-colors -mx-1 px-1">
-                  <input type="checkbox" checked={useAdvance} onChange={e => setUseAdvance(e.target.checked)} className="w-4 h-4 accent-[var(--brand)]" />
+                <label className={`flex items-center gap-3 p-2.5 rounded-sm transition-colors -mx-1 px-1 ${advanceOnly ? "opacity-40 cursor-not-allowed" : "cursor-pointer hover:bg-[var(--bg)]"}`}>
+                  <input type="checkbox" checked={useAdvance} onChange={e => setUseAdvance(e.target.checked)} disabled={advanceOnly} className="w-4 h-4 accent-[var(--brand)]" />
                   <span className="text-sm">Apply advance credit (₹{fmt(aggBalances.advance)})</span>
                 </label>
               )}
+
+              {/* Record as advance only — routes the whole pool to New Advance,
+                  nothing is settled. Use when the money is a prepayment. */}
+              <label className="flex items-center gap-3 cursor-pointer p-2.5 rounded-sm hover:bg-[var(--bg)] transition-colors -mx-1 px-1 border border-dashed border-[var(--border-subtle)]">
+                <input
+                  type="checkbox" checked={advanceOnly}
+                  onChange={e => { setAdvanceOnly(e.target.checked); if (e.target.checked) setUseAdvance(false); }}
+                  className="w-4 h-4 accent-[var(--brand)]"
+                />
+                <span className="text-sm">Record as advance only <span className="text-[var(--text-secondary)]">(don't settle any order)</span></span>
+              </label>
 
               {/* ── Per-ref allotment ── */}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-[10px] uppercase tracking-[0.2em] font-semibold text-[var(--text-secondary)]">Allocate by Order</p>
-                  <button onClick={() => autoDistribute(availableSettlePool())} disabled={availableSettlePool() === 0}
+                  <button onClick={() => autoDistribute(availableSettlePool())} disabled={advanceOnly || availableSettlePool() === 0}
                     className="text-xs text-[var(--brand)] hover:underline disabled:opacity-40 transition-opacity">
                     Auto-distribute
                   </button>
@@ -517,8 +633,23 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
                           const oldMode = meta.oldModes.join(", ");
                           const included = editInclude[o.ref] !== false;
                           const dirty = isEditDirty(o);
+                          const deleting = !!deleteMarks[o.ref];
                           return (
                             <div className="border-t border-[var(--border-subtle)] bg-[var(--bg)] px-3 py-3 space-y-2">
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox" checked={deleting}
+                                  onChange={e => setDeleteMarks(prev => ({ ...prev, [o.ref]: e.target.checked }))}
+                                  className="w-3.5 h-3.5 accent-[var(--error)]"
+                                />
+                                <span className="text-[10px] uppercase tracking-[0.2em] font-semibold text-[var(--error)]">Delete settlement entirely</span>
+                              </label>
+                              {deleting ? (
+                                <p className="text-[10px] text-[var(--error)]">
+                                  All settled categories return to pending. Settlement-collected advances and advance usage are removed. This cannot be undone.
+                                </p>
+                              ) : (
+                                <>
                               <label className="flex items-center gap-2 cursor-pointer">
                                 <input
                                   type="checkbox" checked={included}
@@ -545,13 +676,24 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
                                   className="flex-1 h-10 px-2.5 py-2 text-sm border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--brand)] bg-[var(--surface)]"
                                 />
                               </div>
+                              <div className="flex items-center gap-2">
+                                <label className="w-40 text-[10px] uppercase tracking-[0.2em] font-semibold text-[var(--text-secondary)] flex-shrink-0">Convert to Advance</label>
+                                <input
+                                  type="number" value={convertAmounts[o.ref] ?? ""} placeholder="0"
+                                  onChange={e => setConvertAmounts(prev => ({ ...prev, [o.ref]: e.target.value }))}
+                                  className="flex-1 h-10 px-2.5 py-2 text-sm border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--brand)] bg-[var(--surface)]"
+                                />
+                              </div>
                               <p className="text-[10px] text-[var(--text-secondary)]">
                                 {included
                                   ? (dirty
                                     ? "Auto-filled from Amount Received — edit to override. Payment date & modes above will be applied."
                                     : "No changes detected — settlement will be left as is.")
                                   : "Unticked — this settlement won't be modified."}
+                                {" "}Convert moves received money back into advance credit (keeps the settlement's date & modes).
                               </p>
+                                </>
+                              )}
                             </div>
                           );
                         })()}
@@ -559,6 +701,12 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
                         {/* Per-section inputs */}
                         {isExpanded && (
                           <div className="border-t border-[var(--border-subtle)] bg-[var(--bg)] px-3 py-3 space-y-2">
+                            {!advanceOnly && (
+                              <button
+                                onClick={() => moveToAdvance(o.ref)}
+                                className="text-[10px] px-2 py-1 text-[var(--brand)] border border-[var(--brand)]/40 rounded-sm hover:bg-[#C86B4D10] transition-colors"
+                              >Move allocations to Advance</button>
+                            )}
                             {[
                               { key: "fabric",     label: "Fabric" },
                               { key: "tailoring",  label: "Tailoring" },
@@ -567,16 +715,18 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
                               { key: "advance",    label: "New Advance", noBalance: true },
                             ].filter(s => s.noBalance || (bal[s.key] || 0) !== 0).map(s => (
                               <div key={s.key} className="flex items-center gap-2">
-                                <label className="w-20 text-[10px] uppercase tracking-[0.2em] font-semibold text-[var(--text-secondary)] flex-shrink-0">{s.label}</label>
+                                <label className={`w-20 text-[10px] uppercase tracking-[0.2em] font-semibold flex-shrink-0 ${advanceOnly && s.key !== "advance" ? "text-[var(--text-secondary)] opacity-50" : "text-[var(--text-secondary)]"}`}>{s.label}</label>
                                 <input
                                   type="number" value={a[s.key] || ""} placeholder="0"
                                   onChange={e => setRefAllot(o.ref, s.key, e.target.value)}
-                                  className="flex-1 h-10 px-2.5 py-2 text-sm border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--brand)] bg-[var(--surface)]"
+                                  disabled={advanceOnly && s.key !== "advance"}
+                                  className="flex-1 h-10 px-2.5 py-2 text-sm border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--brand)] bg-[var(--surface)] disabled:opacity-50"
                                 />
                                 {!s.noBalance && (bal[s.key] || 0) !== 0 && (
                                   <button
                                     onClick={() => setRefAllot(o.ref, s.key, String(bal[s.key]))}
-                                    className="flex-shrink-0 text-[10px] px-2 py-1 text-[var(--brand)] border border-[var(--brand)]/40 rounded-sm hover:bg-[#C86B4D10] transition-colors whitespace-nowrap"
+                                    disabled={advanceOnly}
+                                    className="flex-shrink-0 text-[10px] px-2 py-1 text-[var(--brand)] border border-[var(--brand)]/40 rounded-sm hover:bg-[#C86B4D10] transition-colors whitespace-nowrap disabled:opacity-40"
                                   >Full</button>
                                 )}
                               </div>
@@ -623,7 +773,7 @@ export default function SettlementPanel({ orders: ordersProp, billRef, customer,
             </button>
             <button
               onClick={handleSubmit}
-              disabled={saving || (Math.abs(totalAlloc) < 0.005 && !hasPendingEdits) || selectedModes.length === 0}
+              disabled={saving || (Math.abs(totalAlloc) < 0.005 && !hasPendingOps) || (needsModes && selectedModes.length === 0)}
               className="px-5 py-2 text-sm bg-[var(--brand)] text-white rounded-sm hover:bg-[var(--brand-hover)] disabled:opacity-50 flex items-center gap-2 transition-colors font-medium"
             >
               {saving
