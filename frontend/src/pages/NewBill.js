@@ -182,6 +182,21 @@ export default function NewBill() {
 
   useEffect(() => { setTimeout(() => nameRef.current?.focus(), 100); }, []);
 
+  // Fetch the next bill ref for a date and apply it (unless the user already
+  // typed a custom ref). Used by the debounced preview AND after each save —
+  // orderDate often stays "today", so the effect alone never refires.
+  const refEditedRef = useRef(false);
+  useEffect(() => { refEditedRef.current = refEdited; }, [refEdited]);
+  const fetchNextRef = useCallback((date) => {
+    if (!date) return;
+    getNextBillRef(date)
+      .then(res => {
+        setRefPreview(res.data.ref);
+        if (!refEditedRef.current) setCustomRef(res.data.ref);
+      })
+      .catch(() => {});
+  }, []);
+
   // Fetch ref preview whenever order date changes (and user hasn't manually edited it)
   useEffect(() => {
     if (!orderDate) return;
@@ -489,6 +504,9 @@ export default function NewBill() {
     setRefEdited(false);
     setCustomRef("");
     resetItemForm();
+    // orderDate stays "today" after a save, so the preview effect won't refire —
+    // fetch the incremented ref explicitly for the next bill.
+    fetchNextRef(today);
   };
 
   const createAnotherBill = () => {

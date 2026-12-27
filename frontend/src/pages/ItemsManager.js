@@ -981,10 +981,13 @@ export default function ItemsManager() {
   }, [isSearchMode, loadData, runSearch, selectedRefs, searchPage]);
 
   // Auto-refresh whenever any API write completes elsewhere (settlement panel,
-  // detail pane, another tab) — keeps the order list in sync without a manual
-  // refresh press.
+  // detail pane, another tab) — keeps the order list and customer filter in
+  // sync without a manual refresh press.
   useEffect(() => {
-    const handler = () => { refreshVisibleOrders(); };
+    const handler = () => {
+      refreshVisibleOrders();
+      getCustomers().then(res => setCustomers(Array.isArray(res.data) ? res.data : [])).catch(() => {});
+    };
     dataEvents.addEventListener("data:changed", handler);
     return () => dataEvents.removeEventListener("data:changed", handler);
   }, [refreshVisibleOrders]);

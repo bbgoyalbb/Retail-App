@@ -113,7 +113,12 @@ export default function OrderStatus() {
   // Handle filter changes and trigger load
   useEffect(() => {
     loadData();
-    const handler = () => loadData();
+    const handler = () => {
+      loadData();
+      getCustomers()
+        .then((res) => setCustomers(Array.isArray(res.data) ? res.data : []))
+        .catch(() => {});
+    };
     window.addEventListener("order:updated", handler);
     dataEvents.addEventListener("data:changed", handler);
     return () => {

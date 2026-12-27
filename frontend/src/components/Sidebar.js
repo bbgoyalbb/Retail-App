@@ -68,10 +68,12 @@ export default function Sidebar({ open, setOpen }) {
     const handler = () => fetch();
     dataEvents.addEventListener("daybook", handler);
     dataEvents.addEventListener("daybook:pending", handler);
+    dataEvents.addEventListener("data:changed", handler);
     return () => {
       clearInterval(timer);
       dataEvents.removeEventListener("daybook", handler);
       dataEvents.removeEventListener("daybook:pending", handler);
+      dataEvents.removeEventListener("data:changed", handler);
     };
   }, []);
 
