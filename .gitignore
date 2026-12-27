@@ -95,3 +95,4 @@ credentials.json
 .credentials
 tracked_files.txt
 nul
+backend/.launcher.lock
