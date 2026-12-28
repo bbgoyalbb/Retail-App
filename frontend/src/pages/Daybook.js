@@ -4,6 +4,8 @@ import { dataEvents } from "@/lib/dataEvents";
 import { fmt, todayLocalISO } from "@/lib/fmt";
 import { buildGrouped } from "@/lib/groupedOrders";
 import OrderDetailPane from "@/components/OrderDetailPane";
+import OrderEditModals from "@/components/OrderEditModals";
+import { useOrderEditing } from "@/hooks/useOrderEditing";
 import SettlementPanel from "@/components/SettlementPanel";
 import { 
   Check, Circle, ArrowsClockwise, CaretDown, CurrencyInr,
@@ -77,7 +79,7 @@ function TallyButton({ isTallied, onClick, hasAmount, label, loading }) {
   );
 }
 
-function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter, nameFilter, onRefClick, activeRef }) {
+function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter, nameFilter, onRefClick, activeRefs }) {
   const { toast } = useToast();
   const [sortKey, setSortKey] = useState("date");
   const [sortDir, setSortDir] = useState("desc");
@@ -344,9 +346,9 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                         <span className="font-mono text-[10px] font-black text-muted-foreground">{entry.date}</span>
                         <button
                           type="button"
-                          onClick={() => onRefClick && onRefClick(entry)}
+                          onClick={(e) => onRefClick && onRefClick(entry, e.ctrlKey || e.metaKey || e.shiftKey)}
                           disabled={!entry.ref}
-                          className={cn("transition-all", rowKey(entry) === activeRef && "ring-2 ring-primary/50 rounded-md", !entry.ref && "opacity-40 cursor-default")}
+                          className={cn("transition-all", activeRefs?.has(rowKey(entry)) && "ring-2 ring-primary/50 rounded-md", !entry.ref && "opacity-40 cursor-default")}
                           aria-label={entry.ref ? `View order ${entry.ref}` : "No order reference"}
                         >
                           <Badge variant="outline" className={cn("font-mono text-[10px] h-5 px-1.5 font-bold border-primary/20 bg-primary/5", entry.ref ? "text-primary hover:bg-primary/15 cursor-pointer" : "text-muted-foreground")}>
@@ -508,14 +510,14 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                     const anyUpdating = activeCats(entry).some(c => updatingTally[`${rowKey(entry)}:${c}`]);
 
                     rows.push(
-                      <tr key={rowKey(entry)} className={cn("hover:bg-primary/[0.02] transition-colors group", rowKey(entry) === activeRef && "bg-primary/[0.05]")}>
+                      <tr key={rowKey(entry)} className={cn("hover:bg-primary/[0.02] transition-colors group", activeRefs?.has(rowKey(entry)) && "bg-primary/[0.05]")}>
                         <td className="px-4 py-4">
                           <span className="font-mono text-[11px] font-black text-muted-foreground/60">{entry.date || "—"}</span>
                         </td>
                         <td className="px-4 py-4">
                           <button
                             type="button"
-                            onClick={() => onRefClick && onRefClick(entry)}
+                            onClick={(e) => onRefClick && onRefClick(entry, e.ctrlKey || e.metaKey || e.shiftKey)}
                             disabled={!entry.ref}
                             className={cn("transition-all", entry.ref ? "hover:opacity-80" : "opacity-40 cursor-default")}
                             aria-label={entry.ref ? `View order ${entry.ref}` : "No order reference"}
@@ -595,14 +597,18 @@ export default function Daybook() {
   const [loading, setLoading] = useState(true);
   const [showSummary, setShowSummary] = useState(false);
 
-  // Order detail pane state
-  const [paneRef, setPaneRef] = useState(null);        // { ref, name } of the open order
-  const [paneGroup, setPaneGroup] = useState(null);    // buildGrouped-shaped order group
+  // Order detail pane state — same selection model as ItemsManager:
+  // paneSelection holds { ref, date, name } entries (ctrl/shift multi-select),
+  // paneGroups/paneAdvances are the fetched order groups for the selection.
+  const [paneSelection, setPaneSelection] = useState([]);
+  const [paneGroups, setPaneGroups] = useState([]);
   const [paneAdvances, setPaneAdvances] = useState([]);
   const [paneLoading, setPaneLoading] = useState(false);
   const [paneError, setPaneError] = useState(false);
   const [settleOrders, setSettleOrders] = useState(null);
   const paneReqId = useRef(0); // guards against out-of-order pane fetches
+  const paneSelectionRef = useRef([]); // mirror for stable event handlers
+  useEffect(() => { paneSelectionRef.current = paneSelection; }, [paneSelection]);
 
   const uniqueRefs  = useMemo(() => ["All", ...Array.from(new Set(entries.map(e => e.ref).filter(Boolean))).sort()],  [entries]);
   const uniqueNames = useMemo(() => ["All", ...Array.from(new Set(entries.map(e => e.name).filter(Boolean))).sort()], [entries]);
@@ -645,14 +651,22 @@ export default function Daybook() {
     loadData();
     // Reload the date list too — new transactions can create entries on
     // dates that weren't in the list when the page mounted.
-    const handler = () => { loadData(); loadDates(); };
+    const handler = () => {
+      loadData();
+      loadDates();
+      // Keep the open order pane in sync with writes made anywhere
+      // (settlements, edits, deletes, another tab).
+      if (paneSelectionRef.current.length) {
+        refreshPane(paneSelectionRef.current.map(p => p.ref));
+      }
+    };
     dataEvents.addEventListener("daybook", handler);
     dataEvents.addEventListener("data:changed", handler);
     return () => {
       dataEvents.removeEventListener("daybook", handler);
       dataEvents.removeEventListener("data:changed", handler);
     };
-  }, [loadData, loadDates]);
+  }, [loadData, loadDates, refreshPane]);
 
   const handleCategoryTally = async (ref, date, category, action) => {
     await tallyEntries({ entry_ids: [ref], date, category, action });
@@ -664,11 +678,13 @@ export default function Daybook() {
   };
 
   // ─── Order detail pane ────────────────────────────────────
-  const refreshPane = useCallback(async (ref) => {
-    if (!ref) {
-      setPaneGroup(null);
+  // Same behaviour as ItemsManager: refs are fetched together, grouped by
+  // buildGrouped, and handed to OrderDetailPane as selectedGroups.
+  const refreshPane = useCallback(async (refs) => {
+    const list = Array.isArray(refs) ? [...new Set(refs.filter(Boolean))] : [];
+    if (!list.length) {
+      setPaneGroups([]);
       setPaneAdvances([]);
-      setPaneError("empty");
       setPaneLoading(false);
       return;
     }
@@ -677,26 +693,28 @@ export default function Daybook() {
     setPaneError(false);
     try {
       const [itemsRes, advRes] = await Promise.all([
-        getItems({ ref, limit: 0, summary: true }),
+        getItems({ refs: list.join(","), limit: 0, summary: true }),
         // Advances are supplementary — don't let their failure block the order view
-        getAdvances({ ref }).catch(() => ({ data: [] })),
+        getAdvances({ refs: list.join(",") }).catch(() => ({ data: [] })),
       ]);
       if (reqId !== paneReqId.current) return; // a newer request superseded this one
       const items = itemsRes.data?.items || [];
       const advs = Array.isArray(advRes.data) ? advRes.data : [];
-      const grp = items.length ? (buildGrouped(items, advs)[ref] || null) : null;
-      if (!grp) {
-        setPaneGroup(null);
+      const refSet = new Set(list);
+      const grpMap = items.length ? buildGrouped(items, advs) : {};
+      const groups = list.map(r => grpMap[r]).filter(Boolean);
+      if (!groups.length) {
+        setPaneGroups([]);
         setPaneAdvances([]);
         setPaneError("notfound");
       } else {
-        setPaneGroup(grp);
-        setPaneAdvances(advs.filter(a => a.ref === ref));
+        setPaneGroups(groups);
+        setPaneAdvances(advs.filter(a => refSet.has(a.ref)));
       }
     } catch (err) {
-      console.error("Failed to load order for daybook pane", ref, err);
+      console.error("Failed to load orders for daybook pane", list, err);
       if (reqId !== paneReqId.current) return;
-      setPaneGroup(null);
+      setPaneGroups([]);
       setPaneAdvances([]);
       setPaneError("error");
     } finally {
@@ -704,24 +722,30 @@ export default function Daybook() {
     }
   }, []);
 
-  const openOrder = (entry) => {
+  // Fetch whenever the selection changes (open / switch / multi-toggle / close)
+  const paneRefs = useMemo(() => paneSelection.map(p => p.ref), [paneSelection]);
+  useEffect(() => { refreshPane(paneRefs); }, [paneRefs, refreshPane]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Same click model as ItemsManager rows: plain click selects a single ref,
+  // ctrl/cmd/shift toggles refs in/out of a multi-selection.
+  const openOrder = (entry, multi = false) => {
     if (!entry?.ref) return;
-    // The same ref can appear in multiple entries (different pay_dates for
-    // different categories). Toggle only when the exact (date, ref) entry is
-    // clicked again — otherwise a second entry sharing the ref would close
-    // the pane instead of switching to it.
-    if (paneRef?.ref === entry.ref && paneRef?.date === entry.date) { closePane(); return; }
-    setPaneRef({ ref: entry.ref, date: entry.date, name: entry.name || "" });
-    setPaneGroup(null);
-    setPaneAdvances([]);
-    setPaneError(false);
-    refreshPane(entry.ref);
+    setPaneSelection(prev => {
+      if (multi) {
+        const exists = prev.some(p => p.ref === entry.ref);
+        if (exists) return prev.filter(p => p.ref !== entry.ref);
+        return [...prev, { ref: entry.ref, date: entry.date, name: entry.name || "" }];
+      }
+      // Clicking the already-selected single ref closes the pane
+      if (prev.length === 1 && prev[0].ref === entry.ref) return [];
+      return [{ ref: entry.ref, date: entry.date, name: entry.name || "" }];
+    });
   };
 
   const closePane = () => {
     paneReqId.current++; // invalidate any in-flight fetch
-    setPaneRef(null);
-    setPaneGroup(null);
+    setPaneSelection([]);
+    setPaneGroups([]);
     setPaneAdvances([]);
     setPaneError(false);
   };
@@ -731,8 +755,30 @@ export default function Daybook() {
     invalidateAdvancesCache();
     invalidateDaybookPendingCache();
     dataEvents.dispatchEvent(new Event("daybook")); // reloads entries via existing listener
-    if (paneRef) refreshPane(paneRef.ref);
+    if (paneSelectionRef.current.length) refreshPane(paneSelectionRef.current.map(p => p.ref));
   };
+
+  // Shared order-editing subsystem — same edit/cancel/delete behaviour as
+  // the ItemsManager pane. Data refresh flows through the data:changed
+  // listener above; deleted refs are dropped from the selection here.
+  const editing = useOrderEditing({
+    onChanged: ({ deletedRefs = [] }) => {
+      if (deletedRefs.length > 0) {
+        const dead = new Set(deletedRefs);
+        setPaneSelection(prev => prev.filter(p => !dead.has(p.ref)));
+      }
+    },
+    onOpenSettlement: (orders) => setSettleOrders(orders),
+    getOrderName: (ref) =>
+      paneSelection.find(p => p.ref === ref)?.name ||
+      paneGroups.find(g => g.ref === ref)?.name || "",
+  });
+
+  // Row keys of every selected entry — drives the highlight in DaybookTable
+  const activeRowKeys = useMemo(
+    () => new Set(paneSelection.map(p => `${p.date}__${p.ref}`)),
+    [paneSelection]
+  );
 
   const summaryStats = useMemo(() => {
     const visible = entries.filter(e => dateFilter === "All" || e.date === dateFilter);
@@ -752,7 +798,11 @@ export default function Daybook() {
   }, [entries, dateFilter]);
 
   return (
-    <div data-testid="daybook-page" className="space-y-8 pb-12">
+    <div data-testid="daybook-page" className="flex absolute inset-0 top-12 md:top-0 overflow-hidden bg-background">
+      {/* ── LEFT COLUMN (scrollable daybook content) ── */}
+      <div className="flex flex-col min-w-0 flex-1 overflow-hidden border-r border-border/50">
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+          <div className="space-y-8 max-w-[1400px] mx-auto w-full p-4 pb-20 md:p-6 lg:p-8">
       {/* Header */}
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
@@ -919,52 +969,60 @@ export default function Daybook() {
         </CardContent>
       </Card>
 
-      <div className="flex flex-col lg:flex-row gap-4 items-start">
-        <div className="flex-1 min-w-0 w-full">
-          {loading ? (
-            <div className="space-y-6">
-              <Skeleton className="h-20 w-full rounded-xl" />
-              <div className="space-y-4">
-                {[1,2,3,4,5].map(i => <Skeleton key={i} className="h-16 w-full rounded-xl" />)}
-              </div>
+      {loading ? (
+        <div className="space-y-6">
+          <Skeleton className="h-20 w-full rounded-xl" />
+          <div className="space-y-4">
+            {[1,2,3,4,5].map(i => <Skeleton key={i} className="h-16 w-full rounded-xl" />)}
+          </div>
+        </div>
+      ) : (
+        <DaybookTable entries={entries} onCategoryTally={handleCategoryTally} loading={loading} dateFilter={dateFilter} refFilter={refFilter} nameFilter={nameFilter} onRefClick={openOrder} activeRefs={activeRowKeys} />
+      )}
+          </div>
+        </div>
+      </div>{/* end LEFT COLUMN */}
+
+      {/* ── DETAIL PANE — same full-height column shell as ItemsManager ── */}
+      <div className={cn(
+        "bg-background overflow-hidden border-l border-border/50 relative flex-shrink-0",
+        paneSelection.length > 0 ? "w-full sm:w-[50%] lg:w-[40%] xl:w-[35%]" : "w-0"
+      )}>
+        <div className="absolute inset-0 flex flex-col">
+          {paneSelection.length === 0 ? (
+            <OrderDetailPane selectedGroups={[]} advances={[]} onClose={closePane} />
+          ) : paneLoading ? (
+            <div className="p-5 space-y-4">
+              <Skeleton className="h-16 w-full rounded-xl" />
+              <Skeleton className="h-40 w-full rounded-xl" />
+              <Skeleton className="h-40 w-full rounded-xl" />
+            </div>
+          ) : paneError ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
+              <Warning size={40} className="text-muted-foreground/30" weight="duotone" />
+              <p className="text-xs font-black uppercase tracking-[0.2em] text-muted-foreground">
+                {paneError === "notfound" ? "No order items found for this reference" : "Could not load order"}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => refreshPane(paneRefs)} className="h-8 text-[10px] font-bold uppercase tracking-widest">Retry</Button>
             </div>
           ) : (
-            <DaybookTable entries={entries} onCategoryTally={handleCategoryTally} loading={loading} dateFilter={dateFilter} refFilter={refFilter} nameFilter={nameFilter} onRefClick={openOrder} activeRef={paneRef ? `${paneRef.date}__${paneRef.ref}` : null} />
+            <OrderDetailPane
+              selectedGroups={paneGroups}
+              advances={paneAdvances}
+              {...editing.paneProps}
+              onClose={closePane}
+              onPay={() => setSettleOrders(paneSelection.map(p => ({
+                ref: p.ref,
+                name: p.name || paneGroups.find(g => g.ref === p.ref)?.name || "",
+              })))}
+              onGroupChanged={() => { if (paneSelectionRef.current.length) refreshPane(paneSelectionRef.current.map(p => p.ref)); }}
+            />
           )}
         </div>
-
-        {paneRef && (
-          <div className="w-full lg:w-[440px] flex-shrink-0 lg:self-stretch">
-            <div className="bg-background border border-border/50 overflow-hidden flex flex-col h-[75vh] lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)]">
-              {paneLoading ? (
-                <div className="p-5 space-y-4">
-                  <Skeleton className="h-16 w-full rounded-xl" />
-                  <Skeleton className="h-40 w-full rounded-xl" />
-                  <Skeleton className="h-40 w-full rounded-xl" />
-                </div>
-              ) : paneError ? (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
-                  <Warning size={40} className="text-muted-foreground/30" weight="duotone" />
-                  <p className="text-xs font-black uppercase tracking-[0.2em] text-muted-foreground">
-                    {paneError === "notfound" ? "No order items found for this reference" : paneError === "empty" ? "This entry has no order reference" : "Could not load order"}
-                  </p>
-                  {paneError !== "empty" && (
-                    <Button variant="outline" size="sm" onClick={() => refreshPane(paneRef.ref)} className="h-8 text-[10px] font-bold uppercase tracking-widest">Retry</Button>
-                  )}
-                </div>
-              ) : paneGroup ? (
-                <OrderDetailPane
-                  selectedGroups={[paneGroup]}
-                  advances={paneAdvances}
-                  onClose={closePane}
-                  onPay={() => setSettleOrders([{ ref: paneGroup.ref, name: paneGroup.name || paneRef.name || "" }])}
-                  onGroupChanged={() => { if (paneRef) refreshPane(paneRef.ref); }}
-                />
-              ) : null}
-            </div>
-          </div>
-        )}
       </div>
+
+      {/* ════ ORDER EDIT MODALS (shared with ItemsManager) ════ */}
+      <OrderEditModals editing={editing} settlementOpen={!!settleOrders} />
 
       {settleOrders && (
         <SettlementPanel
