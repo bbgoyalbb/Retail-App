@@ -527,8 +527,8 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                             </Badge>
                           </button>
                         </td>
-                        <td className="px-4 py-4">
-                          <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors uppercase tracking-tight whitespace-nowrap">{entry.name}</span>
+                        <td className="px-4 py-4 max-w-[240px]">
+                          <span title={entry.name} className="text-sm font-bold text-foreground group-hover:text-primary transition-colors uppercase tracking-tight block truncate">{entry.name}</span>
                         </td>
                         {tallyCell("fabric",     entry.fabric)}
                         {tallyCell("tailoring",  entry.tailoring)}
