@@ -10,6 +10,7 @@ import re
 import logging
 logger = logging.getLogger(__name__)
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from .deps import get_db, get_current_user_dep, warn_if_capped
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
@@ -317,6 +318,7 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
     counter_key = f"bill_seq_{req.date}"
 
     # If user supplied a custom ref, validate it's not already used and use it directly.
+    custom_claimed = False
     if req.custom_ref and req.custom_ref.strip():
         ref = req.custom_ref.strip()
         if await db.items.find_one({"ref": ref}):
@@ -331,6 +333,19 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
             )
         except (ValueError, IndexError):
             pass
+        # Atomically claim the ref — the find_one check above is racy, so two
+        # concurrent bills could both pass it. The unique index on bill_refs
+        # makes the claim itself the source of truth.
+        try:
+            await db.bill_refs.insert_one({
+                "ref": ref,
+                "date": req.date,
+                "custom": True,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+            custom_claimed = True
+        except DuplicateKeyError:
+            raise HTTPException(status_code=400, detail=f"Reference '{ref}' already exists. Please choose a different one.")
     else:
         # For back-dated bills the counter doc may not exist yet (bills created on
         # the actual date were never written to counters, e.g. Excel imports).
@@ -534,7 +549,13 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
         items_to_insert.append(doc)
 
     if items_to_insert:
-        await db.items.insert_many(items_to_insert)
+        try:
+            await db.items.insert_many(items_to_insert)
+        except Exception:
+            # Release the custom-ref claim so a failed bill doesn't burn the ref.
+            if custom_claimed:
+                await db.bill_refs.delete_one({"ref": ref})
+            raise
 
     # != 0: a negative amount_paid is a refund paid out at billing — it must be
     # recorded as a (negative) advance or the money-out would be invisible.

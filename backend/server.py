@@ -212,6 +212,9 @@ async def lifespan(app: FastAPI):
     await db.audit_logs.create_index("action")
     await db.audit_logs.create_index([("timestamp", DESCENDING)])
     await db.counters.create_index("created_at", expireAfterSeconds=86400 * 90)
+    # Custom bill refs are claimed here so concurrent creates can't duplicate
+    # a ref (the items.find_one pre-check alone is racy).
+    await db.bill_refs.create_index("ref", unique=True)
 
     # Error logging indexes
     await db.error_logs.create_index("error_id", unique=True)
