@@ -3,7 +3,7 @@ Labour router.
 """
 import asyncio
 from fastapi import APIRouter, HTTPException, Query, Depends, Request
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime, timezone, date
 import uuid
 import re
@@ -19,7 +19,7 @@ from constants import tailoring_status_values, embroidery_status_values
 router = APIRouter()
 
 @router.get("/labour")
-async def get_labour_items(db: AsyncIOMotorDatabase = Depends(get_db), filter_type: str = "All", filter_karigar: str = "All", view_mode: str = "unpaid", current_user: dict = Depends(get_current_user_dep)):
+async def get_labour_items(db: AsyncIOMotorDatabase = Depends(get_db), filter_type: str = "All", filter_karigar: str = "All", view_mode: Literal["unpaid", "paid"] = "unpaid", current_user: dict = Depends(get_current_user_dep)):
     paid = view_mode == "paid"
 
     tail_query = None
@@ -116,7 +116,8 @@ async def pay_labour(req: LabourPaymentRequest, db: AsyncIOMotorDatabase = Depen
             "emb_labour_payment_mode": mode_str,
             "emb_labour_payment_id": req.payment_id or "",
         }
-    bulk_ops = [UpdateOne({"id": item_id}, {"$set": update}) for item_id in req.item_ids]
+    paid_field = "labour_paid" if req.labour_type == "tailoring" else "emb_labour_paid"
+    bulk_ops = [UpdateOne({"id": item_id, paid_field: {"$in": ["N/A", "", None]}}, {"$set": update}) for item_id in req.item_ids]
     result = await db.items.bulk_write(bulk_ops, ordered=False)
     await audit_log(db, "pay_labour", current_user, "labour", f"count:{len(req.item_ids)}", {"labour_type": req.labour_type, "count": len(req.item_ids)})
     return {"message": f"{result.modified_count} labour payments processed"}

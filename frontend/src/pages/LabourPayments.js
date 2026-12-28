@@ -336,7 +336,7 @@ export default function LabourPayments() {
             </div>
 
             {filterType !== "Tailoring Labour" && (
-              <div className="relative group">
+              <div className="relative group" title="Karigar filter applies to embroidery items only">
                 <select
                   data-testid="labour-karigar-filter"
                   value={filterKarigar}

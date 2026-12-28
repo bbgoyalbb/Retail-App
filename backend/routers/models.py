@@ -3,7 +3,7 @@ Shared Pydantic models, constants, and pure helper functions.
 No DB access here — no side effects on import.
 """
 from pydantic import BaseModel, Field, model_validator
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 from data_quality import PENNY_TOLERANCE
 
@@ -134,7 +134,7 @@ class TallyRequest(BaseModel):
 
 class LabourPaymentRequest(BaseModel):
     item_ids: List[str]
-    labour_type: str  # "tailoring" or "embroidery"
+    labour_type: Literal["tailoring", "embroidery"]
     payment_date: str
     payment_modes: List[str]
     payment_id: Optional[str] = None
@@ -373,7 +373,7 @@ class EmbEditRequest(BaseModel):
 class LabourDeleteRequest(BaseModel):
     payment_id: Optional[str] = None
     item_ids: List[str]
-    labour_type: str
+    labour_type: Literal["tailoring", "embroidery"]
 
 
 # --- AdvanceCreateRequest ---
