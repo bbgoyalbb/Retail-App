@@ -28,7 +28,7 @@ function SortableHeader({ label, sortKey, currentKey, dir, onSort }) {
   return (
     <th 
       className={cn(
-        "text-left px-4 py-4 text-[10px] font-black uppercase tracking-[0.2em] cursor-pointer select-none whitespace-nowrap transition-colors",
+        "text-left px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] cursor-pointer select-none whitespace-nowrap transition-colors",
         isActive ? "text-[var(--brand)]" : "text-muted-foreground hover:text-foreground"
       )} 
       onClick={() => onSort(sortKey)}
@@ -49,7 +49,7 @@ function SortableHeader({ label, sortKey, currentKey, dir, onSort }) {
 function TallyIndicator({ isTallied }) {
   return (
     <div className={cn(
-      "w-10 h-10 md:w-8 md:h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-colors duration-150",
+      "w-10 h-10 md:w-7 md:h-7 rounded-full flex items-center justify-center flex-shrink-0 transition-colors duration-150",
       isTallied
         ? 'bg-success text-white shadow-lg shadow-success/20'
         : 'bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary'
@@ -61,13 +61,13 @@ function TallyIndicator({ isTallied }) {
 
 // Category tally button component
 function TallyButton({ isTallied, onClick, hasAmount, label, loading }) {
-  if (!hasAmount) return <div className="w-10 h-10 md:w-8 md:h-8 flex-shrink-0" />;
+  if (!hasAmount) return <div className="w-10 h-10 md:w-7 md:h-7 flex-shrink-0" />;
   return (
     <button
       onClick={onClick}
       disabled={loading}
       className={cn(
-        "min-w-10 min-h-10 md:min-w-0 md:min-h-0 md:w-8 md:h-8 rounded-full flex items-center justify-center transition-colors duration-150",
+        "min-w-10 min-h-10 md:min-w-0 md:min-h-0 md:w-7 md:h-7 rounded-full flex items-center justify-center transition-colors duration-150",
         isTallied
           ? 'bg-success text-white hover:opacity-90 shadow-md shadow-success/20'
           : 'bg-muted text-muted-foreground hover:bg-primary/10 hover:text-primary'
@@ -435,12 +435,12 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                   <SortableHeader label="Execution Date" sortKey="date" currentKey={sortKey} dir={sortDir} onSort={handleSort} />
                   <SortableHeader label="Ref ID"        sortKey="ref"       currentKey={sortKey} dir={sortDir} onSort={handleSort} />
                   <SortableHeader label="Client Identity" sortKey="name"      currentKey={sortKey} dir={sortDir} onSort={handleSort} />
-                  <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Fabric</th>
-                  <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Tailoring</th>
-                  <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Emb.</th>
-                  <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Add-on</th>
-                  <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Advance</th>
-                  <th className="px-4 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-primary text-right cursor-pointer hover:text-primary transition-colors whitespace-nowrap sticky right-0 bg-muted/30 z-20 border-l border-border/50" onClick={() => handleSort("total")}>
+                  <th className="px-2 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Fabric</th>
+                  <th className="px-2 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Tailoring</th>
+                  <th className="px-2 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Emb.</th>
+                  <th className="px-2 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Add-on</th>
+                  <th className="px-2 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Advance</th>
+                  <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-primary text-right cursor-pointer hover:text-primary transition-colors whitespace-nowrap sticky right-0 bg-muted/30 z-20 border-l border-border/50" onClick={() => handleSort("total")}>
                     Total {sortKey === "total" ? (sortDir === "asc" ? "↑" : "↓") : ""}
                   </th>
                 </tr>
@@ -480,8 +480,8 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                         </td>
                       );
                       return (
-                        <td key={cat} className="px-3 py-3">
-                          <div className="flex items-center justify-end gap-2 group/cell">
+                        <td key={cat} className="px-2 py-3">
+                          <div className="flex items-center justify-end gap-1 group/cell">
                             <div className="flex flex-col items-end">
                               <span className="font-mono text-xs font-black text-foreground">₹{fmt(amount)}</span>
                               {code && (
@@ -511,10 +511,10 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
 
                     rows.push(
                       <tr key={rowKey(entry)} className={cn("hover:bg-primary/[0.02] transition-colors group", activeRefs?.has(rowKey(entry)) && "bg-primary/[0.05]")}>
-                        <td className="px-4 py-4">
+                        <td className="px-3 py-4">
                           <span className="font-mono text-[11px] font-black text-muted-foreground/60 whitespace-nowrap">{entry.date || "—"}</span>
                         </td>
-                        <td className="px-4 py-4">
+                        <td className="px-3 py-4">
                           <button
                             type="button"
                             onClick={(e) => onRefClick && onRefClick(entry, e.ctrlKey || e.metaKey || e.shiftKey)}
@@ -527,7 +527,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                             </Badge>
                           </button>
                         </td>
-                        <td className="px-4 py-4 max-w-[240px]">
+                        <td className="px-3 py-4 max-w-[190px]">
                           <span title={entry.name} className="text-sm font-bold text-foreground group-hover:text-primary transition-colors uppercase tracking-tight block truncate">{entry.name}</span>
                         </td>
                         {tallyCell("fabric",     entry.fabric)}
@@ -535,7 +535,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                         {tallyCell("embroidery", entry.embroidery)}
                         {tallyCell("addon",      entry.addon)}
                         {tallyCell("advance",    entry.advance)}
-                        <td className="px-4 py-4 sticky right-0 z-10 bg-background border-l border-border/30">
+                        <td className="px-3 py-4 sticky right-0 z-10 bg-background border-l border-border/30">
                           <div className="flex items-center justify-end gap-2">
                             <div className="flex flex-col items-end">
                               <span className="font-mono text-sm font-black text-primary tracking-tighter">₹{fmt(entry.total)}</span>
@@ -986,7 +986,7 @@ export default function Daybook() {
       {/* ── DETAIL PANE — same full-height column shell as ItemsManager ── */}
       <div className={cn(
         "bg-background overflow-hidden border-l border-border/50 relative flex-shrink-0",
-        paneSelection.length > 0 ? "w-full sm:w-[50%] lg:w-[40%] xl:w-[35%]" : "w-0"
+        paneSelection.length > 0 ? "w-full sm:w-[48%] lg:w-[36%] xl:w-[32%]" : "w-0"
       )}>
         <div className="absolute inset-0 flex flex-col">
           {paneSelection.length === 0 ? (
