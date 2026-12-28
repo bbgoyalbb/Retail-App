@@ -122,11 +122,19 @@ async def process_settlement(req: SettlementRequest, db: AsyncIOMotorDatabase = 
         raise HTTPException(status_code=400,
             detail=f"Advance shortfall: tried to use ₹{advance_to_use:.2f} but only ₹{available_advance:.2f} advance available for this order")
 
-    # Funded-amount invariant: every allotted rupee must be covered by fresh
-    # payment or consumed advance. Without this, a mismatched request could
-    # drain advance balance while settling almost nothing (or vice versa).
+    # Advance can only fund the shortfall — the frontend sends each order's
+    # FULL advance balance, which often exceeds what's needed. Clamp to the
+    # unfunded portion so excess advance stays as credit instead of being
+    # consumed into thin air.
+    needed_from_advance = round_money(max(0.0, total_allocated - fresh_payment))
+    if advance_to_use > needed_from_advance + 0.01:
+        advance_to_use = needed_from_advance
+
+    # Under-funding check: fresh payment + advance used must cover the
+    # allotment. Overpayment via fresh_payment is still allowed (pending
+    # goes negative as credit) — but advance can never fund the excess.
     funded = round_money(fresh_payment + advance_to_use)
-    if abs(funded - total_allocated) > 0.01:
+    if funded < total_allocated - 0.01:
         raise HTTPException(status_code=400,
             detail=f"Allocation mismatch: allotted ₹{total_allocated:.2f} but only ₹{funded:.2f} funded "
                    f"(fresh ₹{fresh_payment:.2f} + advance ₹{advance_to_use:.2f})")
