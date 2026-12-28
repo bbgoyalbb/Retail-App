@@ -10,7 +10,7 @@ import re
 from bson import ObjectId
 from pymongo import UpdateOne
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from .deps import get_db, get_current_user_dep
+from .deps import get_db, get_current_user_dep, warn_if_capped
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
 import auth as auth_module
 from auth import audit_log
@@ -35,7 +35,7 @@ async def get_awaiting_orders(db: AsyncIOMotorDatabase = Depends(get_db), curren
         }},
         {"$sort": {"date": -1}}
     ]
-    result = await db.items.aggregate(pipeline).to_list(200)
+    result = warn_if_capped(await db.items.aggregate(pipeline).to_list(200), 200, "GET /tailoring/groups")
     return [{"name": r["_id"]["name"], "ref": r["_id"]["ref"], "date": r["date"],
              "items": r["items"], "count": r["count"]} for r in result]
 

@@ -186,6 +186,9 @@ class ItemUpdateRequest(BaseModel):
     addon_pay_mode: Optional[str] = None
     addon_pay_date: Optional[str] = None
     tally_addon: Optional[bool] = None
+    cancelled: Optional[bool] = None
+    cancelled_at: Optional[str] = None
+    cancelled_ref: Optional[str] = None
 
 class BulkDeleteRequest(BaseModel):
     item_ids: List[str] = Field(..., min_length=1, description="List of item IDs to delete")

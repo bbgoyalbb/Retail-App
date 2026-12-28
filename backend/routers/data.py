@@ -321,6 +321,7 @@ async def export_excel(db: AsyncIOMotorDatabase = Depends(get_db), current_user:
         db.advances.find({}, {"_id": 0}).sort("date", 1).to_list(5000),
     )
     warn_if_capped(items, 10000, "GET /export/excel items")
+    warn_if_capped(advances, 5000, "GET /export/excel advances")
 
     # Workbook construction is CPU-bound — keep it off the event loop
     buffer = await asyncio.to_thread(_build_excel_export, items, advances)
@@ -343,7 +344,7 @@ async def backup_database(db: AsyncIOMotorDatabase = Depends(get_db), current_us
         raise HTTPException(status_code=403, detail="Admin access required")
     
     items = warn_if_capped(await db.items.find({}, {"_id": 0}).to_list(50000), 50000, "GET /backup items")
-    advances = await db.advances.find({}, {"_id": 0}).to_list(10000)
+    advances = warn_if_capped(await db.advances.find({}, {"_id": 0}).to_list(10000), 10000, "GET /backup advances")
 
     backup_data = {
         "version": "1.0",

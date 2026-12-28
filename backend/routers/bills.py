@@ -266,7 +266,7 @@ async def get_refs(db: AsyncIOMotorDatabase = Depends(get_db), name: Optional[st
         {"$group": {"_id": "$ref"}},
         {"$sort": {"_id": -1}}
     ]
-    refs = await db.items.aggregate(pipeline).to_list(2000)
+    refs = warn_if_capped(await db.items.aggregate(pipeline).to_list(2000), 2000, "GET /bills/refs")
     return [r["_id"] for r in refs if r["_id"] and r["_id"] != "N/A"]
 
 # ==========================================

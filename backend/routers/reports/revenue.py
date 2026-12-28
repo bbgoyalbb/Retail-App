@@ -5,7 +5,7 @@ Handles revenue analytics with daily, weekly, and monthly aggregations.
 from fastapi import APIRouter, Depends, Query
 from typing import Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from ..deps import get_db, get_current_user_dep
+from ..deps import get_db, get_current_user_dep, warn_if_capped
 
 router = APIRouter()
 
@@ -45,7 +45,7 @@ async def get_revenue_report(db: AsyncIOMotorDatabase = Depends(get_db), period:
             {"$group": {"_id": {"$dateToString": {"format": "%Y-W%V", "date": "$_dt"}}, **_agg_fields}},
             {"$sort": {"_id": 1}},
         ]
-        return await db.items.aggregate(pipeline).to_list(500)
+        return warn_if_capped(await db.items.aggregate(pipeline).to_list(500), 500, "GET /reports/revenue")
 
     if period == "monthly":
         pipeline = [
@@ -56,7 +56,7 @@ async def get_revenue_report(db: AsyncIOMotorDatabase = Depends(get_db), period:
             {"$group": {"_id": {"$dateToString": {"format": "%Y-%m", "date": "$_dt"}}, **_agg_fields}},
             {"$sort": {"_id": 1}},
         ]
-        return await db.items.aggregate(pipeline).to_list(200)
+        return warn_if_capped(await db.items.aggregate(pipeline).to_list(200), 200, "GET /reports/revenue")
 
     # daily — group by date string directly (no parse needed)
     pipeline = [
