@@ -20,6 +20,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 import os
+import time
 import uuid
 import logging
 from logging.handlers import RotatingFileHandler
@@ -345,34 +346,39 @@ async def security_headers(request: Request, call_next):
 _RATE_LIMIT_MAX = 200
 _RATE_LIMIT_WINDOW = 60  # 1 minute in seconds
 
-try:
-    from cachetools import TTLCache
-    _global_rate_limits: dict = TTLCache(maxsize=10000, ttl=_RATE_LIMIT_WINDOW)
-except ImportError:
-    _global_rate_limits: dict = {}  # type: ignore
+# Fixed-window rate limiter: ip -> (window_start_monotonic, count).
+# A TTLCache counter refreshes its TTL on every hit, so a busy IP's
+# counter would never expire under continuous traffic. Fixed windows
+# reset deterministically every _RATE_LIMIT_WINDOW seconds.
+_global_rate_limits: dict = {}
 
 @app.middleware("http")
 async def global_rate_limit(request: Request, call_next):
     """Apply global rate limiting to all endpoints."""
-    # Get client IP
-    client_ip = request.client.host if request.client else "unknown"
-    
     # Skip rate limiting for GET requests (read-only)
     if request.method == "GET":
         return await call_next(request)
-    
-    # Check rate limit
+
+    client_ip = request.client.host if request.client else "unknown"
     try:
-        count = _global_rate_limits.get(client_ip, 0)
+        now = time.monotonic()
+        window_start, count = _global_rate_limits.get(client_ip, (0.0, 0))
+        if now - window_start >= _RATE_LIMIT_WINDOW:
+            window_start, count = now, 0
         if count >= _RATE_LIMIT_MAX:
             return JSONResponse(
                 status_code=429,
                 content={"detail": f"Rate limit exceeded. Maximum {_RATE_LIMIT_MAX} requests per minute."}
             )
-        _global_rate_limits[client_ip] = count + 1
+        _global_rate_limits[client_ip] = (window_start, count + 1)
+        # Opportunistic sweep so the dict can't grow unboundedly.
+        if len(_global_rate_limits) > 5000:
+            stale = [k for k, (ws, _) in _global_rate_limits.items() if now - ws >= _RATE_LIMIT_WINDOW]
+            for k in stale:
+                _global_rate_limits.pop(k, None)
     except Exception:
         pass  # Fail open on rate limit errors
-    
+
     return await call_next(request)
 
 
