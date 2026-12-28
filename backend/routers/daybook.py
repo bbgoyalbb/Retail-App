@@ -132,7 +132,7 @@ async def _build_daybook_entries(db, date_filter: Optional[str] = None):
         e = get_or_create(adv_date, ref, adv.get("name", ""))
         e["advance"] += amount
         e["total"]   += amount
-        e["tally_status"]["advance"] = adv.get("tally", False)
+        e["tally_status"]["advance"] = e["tally_status"]["advance"] and bool(adv.get("tally"))
         mode = adv.get("mode", "")
         if mode:
             e["modes"]["advance"] = mode
@@ -150,6 +150,7 @@ async def get_daybook_dates(db: AsyncIOMotorDatabase = Depends(get_db), current_
     if _daybook_dates_cache and (time.monotonic() - _daybook_dates_cache_time) < _DAYBOOK_DATES_TTL:
         return _daybook_dates_cache
     pipeline = [
+        {"$match": {"cancelled": {"$ne": True}}},
         {"$project": {"dates": ["$fabric_pay_date", "$tailoring_pay_date", "$embroidery_pay_date", "$addon_pay_date"]}},
         {"$unwind": "$dates"},
         {"$match": {"dates": {"$nin": [None, "", "N/A"]}}},
@@ -281,6 +282,8 @@ async def tally_entries(req: TallyRequest, db: AsyncIOMotorDatabase = Depends(ge
         tally_field, pay_date_field = date_field_map[req.category]
         item_query = {"ref": {"$in": refs}, pay_date_field: req.date}
         await db.items.update_many(item_query, {"$set": {tally_field: tally_value}})
+    else:
+        raise HTTPException(status_code=400, detail=f"Unknown tally category: {req.category}")
 
     # Audit log the tally action
     await audit_log(db, req.action, current_user, "daybook", ",".join(req.entry_ids[:10]),  # Limit to first 10 refs
