@@ -6,7 +6,7 @@ import { buildGrouped } from "@/lib/groupedOrders";
 import OrderDetailPane from "@/components/OrderDetailPane";
 import SettlementPanel from "@/components/SettlementPanel";
 import { 
-  Check, Circle, ArrowsClockwise, CaretDown, CurrencyDollar,
+  Check, Circle, ArrowsClockwise, CaretDown, CurrencyInr,
   CalendarCheck, Receipt, Wallet, Scissors, PaintBrush, 
   Tag, ChartBar, Info, Warning, CaretRight, CircleNotch as Spinner
 } from "@phosphor-icons/react";
@@ -767,7 +767,7 @@ export default function Daybook() {
               onClick={() => setShowSummary(s => !s)}
               className="h-9 px-4 rounded-full text-[10px] font-black uppercase tracking-widest gap-2"
             >
-              <CurrencyDollar size={14} weight="bold" aria-hidden="true" />
+              <CurrencyInr size={14} weight="bold" aria-hidden="true" />
               ₹{fmt(summaryStats.total)}
               <span className="opacity-60">· {summaryStats.count} ops</span>
               <CaretDown size={12} className={cn("transition-transform", showSummary && "rotate-180")} aria-hidden="true" />
@@ -935,7 +935,7 @@ export default function Daybook() {
 
         {paneRef && (
           <div className="w-full lg:w-[440px] flex-shrink-0 lg:self-stretch">
-            <div className="lg:sticky lg:top-4 bg-card border border-border/50 rounded-2xl shadow-xl shadow-black/5 overflow-hidden h-[75vh] flex flex-col">
+            <div className="bg-background border border-border/50 overflow-hidden flex flex-col h-[75vh] lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)]">
               {paneLoading ? (
                 <div className="p-5 space-y-4">
                   <Skeleton className="h-16 w-full rounded-xl" />
