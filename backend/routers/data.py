@@ -43,6 +43,52 @@ def safe_date(v):
 
 router = APIRouter()
 
+# Snapshot collections used to make replace-style imports/restores recoverable
+# on standalone MongoDB (no transactions). They hold at most one generation of
+# pre-replace data and are dropped after a successful replace.
+_SAFE_ITEMS = "items_predate_replace"
+_SAFE_ADVANCES = "advances_predate_replace"
+
+async def _snapshot_collection(db, live_name: str, safe_name: str):
+    """Copy all docs from a live collection into its safe snapshot ($out
+    replaces the target collection, so each run keeps exactly one generation)."""
+    await getattr(db, live_name).aggregate([{"$out": safe_name}]).to_list(1)
+
+async def _restore_from_snapshot(db, safe_name: str, live_name: str):
+    docs = await getattr(db, safe_name).find({}, {"_id": 0}).to_list(200000)
+    await getattr(db, live_name).delete_many({})
+    if docs:
+        await getattr(db, live_name).insert_many(docs)
+
+async def _replace_items_advances(db, items: list, advances: list):
+    """Delete-all + insert with a safety snapshot. If the insert fails, the
+    previous live data is restored from the snapshot automatically — a bad
+    import/restore can no longer leave the database emptied or half-loaded.
+    Indexes are untouched because we never rename or drop live collections."""
+    await _snapshot_collection(db, "items", _SAFE_ITEMS)
+    await _snapshot_collection(db, "advances", _SAFE_ADVANCES)
+    try:
+        await db.items.delete_many({})
+        await db.advances.delete_many({})
+        if items:
+            await db.items.insert_many(items)
+        if advances:
+            await db.advances.insert_many(advances)
+    except Exception:
+        try:
+            await _restore_from_snapshot(db, _SAFE_ITEMS, "items")
+            await _restore_from_snapshot(db, _SAFE_ADVANCES, "advances")
+            logger.error("Replace failed — previous data restored from snapshot")
+        except Exception:
+            logger.critical(
+                "Replace failed AND snapshot rollback failed — recover manually "
+                "from collections '%s' and '%s'", _SAFE_ITEMS, _SAFE_ADVANCES,
+            )
+        raise
+    # Success — reclaim snapshot storage.
+    await getattr(db, _SAFE_ITEMS).drop()
+    await getattr(db, _SAFE_ADVANCES).drop()
+
 def _parse_excel_import(contents):
     """CPU-bound workbook parsing — run via asyncio.to_thread so large files
     don't block the event loop."""
@@ -240,25 +286,8 @@ async def import_excel(
         advances_count = len(advances)
 
         if mode == "replace":
-            # Atomic replace using transaction (same pattern as restore)
-            try:
-                async with await db.client.start_session() as session:
-                    async with session.start_transaction():
-                        await db.items.delete_many({}, session=session)
-                        await db.advances.delete_many({}, session=session)
-                        if items:
-                            await db.items.insert_many(items, session=session)
-                        if advances:
-                            await db.advances.insert_many(advances, session=session)
-            except Exception as txn_err:
-                # Fallback for standalone MongoDB (no replica set)
-                logger.warning(f"Transaction not available for import: {txn_err}. Falling back to non-atomic replace.")
-                await db.items.delete_many({})
-                await db.advances.delete_many({})
-                if items:
-                    await db.items.insert_many(items)
-                if advances:
-                    await db.advances.insert_many(advances)
+            # Snapshot-protected replace — safe on standalone MongoDB.
+            await _replace_items_advances(db, items, advances)
         else:
             # Append mode - no deletion needed
             if items:
@@ -375,18 +404,18 @@ async def restore_database(
         if len(items) == 0 and len(advances) == 0:
             raise HTTPException(status_code=400, detail="Backup file contains no data")
 
-        # Validate sample of items have required fields
+        # Validate ALL items have required fields (docs are already in memory)
         required_item_fields = {"id", "ref", "name", "date", "barcode"}
-        for i, item in enumerate(items[:10]):
+        for i, item in enumerate(items):
             if not isinstance(item, dict):
                 raise HTTPException(status_code=400, detail=f"Invalid item at index {i}: not an object")
             missing = required_item_fields - set(item.keys())
             if missing:
                 raise HTTPException(status_code=400, detail=f"Item at index {i} missing required fields: {missing}")
 
-        # Validate advances have required fields
+        # Validate ALL advances have required fields
         required_advance_fields = {"id", "ref", "name", "amount"}
-        for i, adv in enumerate(advances[:10]):
+        for i, adv in enumerate(advances):
             if not isinstance(adv, dict):
                 raise HTTPException(status_code=400, detail=f"Invalid advance at index {i}: not an object")
             missing = required_advance_fields - set(adv.keys())
@@ -401,27 +430,9 @@ async def restore_database(
         await audit_log(db, "restore", current_user, "database", "full", {"filename": file.filename, "items": items_count, "advances": advances_count})
 
         # ===== RESTORE PHASE =====
-        # Only delete after full validation passes
-        # Wrap in MongoDB transaction for atomicity (requires replica set)
-        try:
-            # Try to use a session for transaction (requires MongoDB replica set)
-            async with await db.client.start_session() as session:
-                async with session.start_transaction():
-                    await db.items.delete_many({}, session=session)
-                    await db.advances.delete_many({}, session=session)
-                    if items:
-                        await db.items.insert_many(items, session=session)
-                    if advances:
-                        await db.advances.insert_many(advances, session=session)
-        except Exception as txn_err:
-            # Fallback for standalone MongoDB (no replica set) - log warning and proceed without transaction
-            logger.warning(f"MongoDB transaction failed (expected for standalone MongoDB): {txn_err}. Proceeding with non-atomic restore.")
-            await db.items.delete_many({})
-            await db.advances.delete_many({})
-            if items:
-                await db.items.insert_many(items)
-            if advances:
-                await db.advances.insert_many(advances)
+        # Snapshot-protected replace — if the insert fails, the previous data
+        # is automatically restored from the snapshot collections.
+        await _replace_items_advances(db, items, advances)
 
         return {
             "message": f"Restore successful! {items_count} items and {advances_count} advances restored.",
