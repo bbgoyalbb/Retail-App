@@ -42,26 +42,26 @@ except ImportError:
     # cachetools not installed — use plain dict with manual expiry
     _login_attempts: dict = {}  # type: ignore
 
-def _check_rate_limit(ip: str) -> None:
-    """Raise 429 if this IP has exceeded the login attempt limit."""
+def _check_rate_limit(key: str) -> None:
+    """Raise 429 if this key (username+IP) has exceeded the login attempt limit."""
     try:
-        count = _login_attempts.get(ip, 0)
+        count = _login_attempts.get(key, 0)
         if count >= _RATE_LIMIT_MAX:
             raise HTTPException(
                 status_code=429,
                 detail=f"Too many login attempts. Try again in {_RATE_LIMIT_WINDOW // 60} minutes."
             )
         # Increment AFTER the check so the Nth attempt is allowed, (N+1)th is blocked.
-        _login_attempts[ip] = count + 1
+        _login_attempts[key] = count + 1
     except HTTPException:
         raise
     except Exception:
         pass
 
-def _clear_rate_limit(ip: str) -> None:
+def _clear_rate_limit(key: str) -> None:
     """Clear rate limit counter on successful login."""
     try:
-        _login_attempts.pop(ip, None)
+        _login_attempts.pop(key, None)
     except Exception:
         pass
 
@@ -193,7 +193,10 @@ async def validate_download_token(token: str) -> str:
 @router.post("/auth/login")
 async def login(req: LoginRequest, request: Request, db: AsyncIOMotorDatabase = Depends(get_db)):
     client_ip = request.client.host if request.client else "unknown"
-    _check_rate_limit(client_ip)
+    # Rate-limit per username+IP so one user's typos don't lock out
+    # everyone else sharing the shop's network address.
+    rate_key = f"{(req.username or '').lower().strip()}|{client_ip}"
+    _check_rate_limit(rate_key)
     user = await db.users.find_one({"username": req.username.lower().strip()})
     if not user:
         raise HTTPException(status_code=401, detail="Invalid username or password")
@@ -201,7 +204,7 @@ async def login(req: LoginRequest, request: Request, db: AsyncIOMotorDatabase = 
         raise HTTPException(status_code=401, detail="Invalid username or password")
     if not user.get("is_active", True):
         raise HTTPException(status_code=403, detail="User is disabled")
-    _clear_rate_limit(client_ip)
+    _clear_rate_limit(rate_key)
     token = auth_module.create_access_token({"sub": user["username"]})
     await audit_log(db, "login", user, "user", user["username"], {"ip": client_ip})
     return {
