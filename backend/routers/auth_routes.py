@@ -139,12 +139,17 @@ def _process_logo_image(contents):
     return output.getvalue(), "webp"
 
 @router.post("/upload/logo")
-async def upload_logo(file: UploadFile = File(...), current_user: dict = Depends(get_current_user_dep)):
+async def upload_logo(file: UploadFile = File(...), db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can upload logos")
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Only image files allowed")
     if file.size and file.size > 1024 * 1024:
         raise HTTPException(status_code=400, detail="Image too large (max 1MB)")
-    contents = await file.read()
+    # Bounded read — file.size may be None, so cap memory explicitly.
+    contents = await file.read(10 * 1024 * 1024 + 1)
+    if len(contents) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image too large (max 10MB)")
     try:
         contents, ext = await asyncio.to_thread(_process_logo_image, contents)
     except Exception:
@@ -155,6 +160,22 @@ async def upload_logo(file: UploadFile = File(...), current_user: dict = Depends
     file_path = upload_dir / safe_name
     with open(file_path, "wb") as f:
         f.write(contents)
+    # Best-effort cleanup: remove orphaned logo_* files no longer referenced
+    # by firm_logo / firm_logo_dark (a file may back both fields, so only
+    # delete names absent from settings entirely).
+    try:
+        settings = await db.settings.find_one({"key": "app_settings"}, {"_id": 0, "firm_logo": 1, "firm_logo_dark": 1})
+        referenced = set()
+        for key in ("firm_logo", "firm_logo_dark"):
+            name = (settings.get(key) or "").rsplit("/", 1)[-1] if settings else ""
+            if name:
+                referenced.add(name)
+        referenced.add(safe_name)
+        for old in upload_dir.glob("logo_*"):
+            if old.name not in referenced and old.suffix.lower() in (".webp", ".png", ".jpg", ".jpeg", ".gif"):
+                old.unlink(missing_ok=True)
+    except Exception:
+        pass
     return {"url": f"/uploads/{safe_name}"}
 
 # ==========================================
