@@ -46,7 +46,8 @@ async def assign_tailoring(req: TailoringOrderRequest, db: AsyncIOMotorDatabase 
         db.settings.find_one({"key": "app_settings"}, {"_id": 0}),
         db.items.find(
             {"id": {"$in": item_ids}},
-            {"_id": 0, "id": 1, "tailoring_received": 1, "tailoring_pay_mode": 1}
+            {"_id": 0, "id": 1, "order_no": 1, "embroidery_status": 1,
+             "tailoring_received": 1, "tailoring_pay_mode": 1}
         ).to_list(len(item_ids)),
     )
     settings = merge_settings(stored_settings)
@@ -54,10 +55,19 @@ async def assign_tailoring(req: TailoringOrderRequest, db: AsyncIOMotorDatabase 
     item_map = {i["id"]: i for i in existing_items_list}
 
     bulk_ops = []
+    reassigned = []   # items moved off a different existing order_no
+    emb_reset = []    # items whose embroidery status is being overwritten
     for assignment in req.assignments:
         item_id = assignment.get("item_id")
         article_type = assignment.get("article_type", "Shirt")
         emb_status = assignment.get("embroidery_status", "Not Required")
+
+        prev_order = (item_map.get(item_id) or {}).get("order_no") or "N/A"
+        if prev_order != "N/A" and prev_order != req.order_no:
+            reassigned.append({"item_id": item_id, "from": prev_order})
+        prev_emb = (item_map.get(item_id) or {}).get("embroidery_status") or "N/A"
+        if prev_emb not in embroidery_status_values(["N/A", "Not Required"]) and prev_emb != emb_status:
+            emb_reset.append({"item_id": item_id, "from": prev_emb})
 
         rate_data = tailoring_rates.get(article_type, {})
         if isinstance(rate_data, dict):
@@ -90,8 +100,13 @@ async def assign_tailoring(req: TailoringOrderRequest, db: AsyncIOMotorDatabase 
     if not bulk_ops:
         return {"message": "0 items assigned"}
     result = await db.items.bulk_write(bulk_ops, ordered=False)
-    await audit_log(db, "assign_tailoring", current_user, "order", req.order_no, {"count": len(req.assignments), "modified_count": result.modified_count})
-    return {"message": f"{result.modified_count} items assigned to order {req.order_no}"}
+    await audit_log(db, "assign_tailoring", current_user, "order", req.order_no, {"count": len(req.assignments), "modified_count": result.modified_count, "reassigned": len(reassigned), "emb_reset": len(emb_reset)})
+    resp = {"message": f"{result.modified_count} items assigned to order {req.order_no}"}
+    if reassigned:
+        resp["reassigned"] = reassigned
+    if emb_reset:
+        resp["embroidery_reset"] = emb_reset
+    return resp
 
 @router.post("/tailoring/split")
 async def split_and_assign(req: SplitTailoringRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):

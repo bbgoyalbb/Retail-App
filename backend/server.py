@@ -251,9 +251,11 @@ app = FastAPI(
     version="2.0.0",
     description="Full-featured retail management system for fabric shops and tailoring businesses.",
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    # API docs are disabled by default (internal app — no public schema
+    # disclosure). Set ENABLE_API_DOCS=1 to re-enable for development.
+    docs_url="/docs" if os.environ.get("ENABLE_API_DOCS") else None,
+    redoc_url="/redoc" if os.environ.get("ENABLE_API_DOCS") else None,
+    openapi_url="/openapi.json" if os.environ.get("ENABLE_API_DOCS") else None,
     openapi_tags=[
         {"name": "Bills", "description": "Bill creation and dashboard"},
         {"name": "Tailoring", "description": "Tailoring order management"},
@@ -533,13 +535,17 @@ async def submit_bug_report(request: Request, current_user: dict = Depends(get_c
     except Exception:
         data = {}
 
-    # Extract bug report fields
-    title = data.get("title", "Untitled Bug Report")
-    description = data.get("description", "")
-    page = data.get("page", "unknown")
-    user_agent = data.get("userAgent", request.headers.get("user-agent", "unknown"))
+    # Extract bug report fields — coerce to expected types so malformed
+    # payloads can't crash the endpoint.
+    title = str(data.get("title") or "Untitled Bug Report")[:200]
+    description = str(data.get("description") or "")[:5000]
+    page = str(data.get("page") or "unknown")[:200]
+    user_agent = str(data.get("userAgent") or request.headers.get("user-agent", "unknown"))[:500]
     console_logs = data.get("consoleLogs", [])
-    username = data.get("username", "anonymous")
+    if not isinstance(console_logs, list):
+        console_logs = []
+    console_logs = [str(entry)[:1000] for entry in console_logs[:100]]
+    username = str(data.get("username") or "anonymous")[:100]
 
     # Generate report ID with UUID for uniqueness (Fix 3.9)
     report_id = f"bug_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
@@ -553,7 +559,7 @@ async def submit_bug_report(request: Request, current_user: dict = Depends(get_c
         "description": description,
         "page": page,
         "user_agent": user_agent,
-        "console_logs": console_logs[:100],  # Limit to 100 log entries
+        "console_logs": console_logs,  # already type-checked and capped above
         "client_ip": request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown"),
         "status": "new",  # new, investigating, resolved, wontfix
         "priority": "normal",  # low, normal, high, critical
@@ -618,6 +624,10 @@ if static_dir.exists():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str):
+        # Unknown /api/* paths must 404 as JSON — never serve the SPA shell,
+        # which would mask missing endpoints as HTML "successes".
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
         return FileResponse(str(build_dir / "index.html"))
 
 

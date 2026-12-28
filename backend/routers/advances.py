@@ -8,7 +8,7 @@ import uuid
 import re
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from .deps import get_db, get_current_user_dep
+from .deps import get_db, get_current_user_dep, warn_if_capped
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
 import auth as auth_module
 from auth import audit_log
@@ -33,7 +33,7 @@ async def get_advances(
         ref_list = [r.strip() for r in refs.split(",") if r.strip()]
         if ref_list:
             query["ref"] = {"$in": ref_list}
-    advances = await db.advances.find(query, {"_id": 0}).sort("date", -1).to_list(2000)
+    advances = warn_if_capped(await db.advances.find(query, {"_id": 0}).sort("date", -1).to_list(2000), 2000, "GET /advances")
     return advances
 
 @router.post("/advances")
@@ -60,16 +60,32 @@ async def delete_advance(advance_id: str, db: AsyncIOMotorDatabase = Depends(get
     adv = await db.advances.find_one({"id": advance_id}, {"_id": 0, "amount": 1, "ref": 1, "mode": 1})
     if not adv:
         raise HTTPException(status_code=404, detail="Advance not found")
-    if (adv.get("amount") or 0) > 0 and adv.get("mode") != "Adjusted":
-        consumed = await db.advances.find_one(
-            {"ref": adv["ref"], "mode": "Adjusted", "amount": {"$lt": 0}},
-            {"_id": 0, "amount": 1}
-        )
-        if consumed:
+    if (adv.get("amount") or 0) > 0 and adv.get("mode") != "Adjusted" and adv.get("ref"):
+        # Block only if deleting THIS advance would leave settlement
+        # adjustments (negative "Adjusted" entries) exceeding the remaining
+        # positive advances for the ref — not merely because some other
+        # advance on the same ref was consumed.
+        agg = await db.advances.aggregate([
+            {"$match": {"ref": adv["ref"]}},
+            {"$group": {"_id": None,
+                "pos": {"$sum": {"$cond": [
+                    {"$and": [{"$gt": ["$amount", 0]}, {"$ne": ["$mode", "Adjusted"]}]},
+                    "$amount", 0]}},
+                "adj": {"$sum": {"$cond": [
+                    {"$and": [{"$lt": ["$amount", 0]}, {"$eq": ["$mode", "Adjusted"]}]},
+                    {"$multiply": ["$amount", -1]}, 0]}},
+            }},
+        ]).to_list(1)
+        row = agg[0] if agg else {}
+        pos_total = row.get("pos") or 0
+        adj_total = row.get("adj") or 0
+        remaining = pos_total - (adv.get("amount") or 0)
+        if remaining < adj_total - 0.01:
             raise HTTPException(
                 status_code=400,
-                detail=f"Cannot delete: this advance has already been consumed in a settlement "
-                       f"(₹{abs(consumed['amount']):.2f} adjusted). Delete the settlement adjustment first."
+                detail=f"Cannot delete: ₹{adj_total - remaining:.2f} of settlement adjustments "
+                       f"would exceed the remaining advance balance for this ref. "
+                       f"Delete the settlement adjustment(s) first."
             )
     result = await db.advances.delete_one({"id": advance_id})
     if result.deleted_count == 0:

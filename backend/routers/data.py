@@ -449,6 +449,8 @@ async def restore_database(
 
 @router.get("/db/stats")
 async def get_db_stats(db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
     items_count = await db.items.count_documents({})
     advances_count = await db.advances.count_documents({})
     return {

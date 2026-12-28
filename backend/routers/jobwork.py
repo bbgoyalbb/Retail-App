@@ -2,13 +2,15 @@
 Jobwork router.
 """
 import asyncio
+import logging
+logger = logging.getLogger(__name__)
 from fastapi import APIRouter, HTTPException, Query, Depends, Request
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone, date
 import uuid
 import re
 from pymongo import UpdateOne
-from .deps import get_db, get_current_user_dep
+from .deps import get_db, get_current_user_dep, warn_if_capped
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
 import auth as auth_module
 from auth import audit_log
@@ -105,6 +107,8 @@ async def get_jobwork(
     ]
     results = await db.items.aggregate(pipeline).to_list(1)
     r = results[0] if results else {}
+    for bucket in buckets:
+        warn_if_capped(r.get(bucket, []), 500, f"GET /jobwork bucket {bucket}")
 
     if tab == "tailoring":
         return {
@@ -119,21 +123,49 @@ async def get_jobwork(
             "finished":    r.get("Finished", []),
         }
 
+# Legal forward transitions for /jobwork/move — reverse moves must go through
+# /jobwork/move-back so status history stays consistent. Stored values may be
+# legacy strings, so current status is canonicalized via *_status_values().
+_MOVE_ALLOWED = {
+    "tailoring": ({"Pending": {"Stitched"}, "Stitched": {"Delivered"}},
+                  lambda v: next((b for b in ("Pending", "Stitched", "Delivered") if v in tailoring_status_values(b)), v)),
+    "embroidery": ({"Required": {"In Progress"}, "In Progress": {"Finished"}},
+                   lambda v: next((b for b in ("Required", "In Progress", "Finished") if v in embroidery_status_values(b)), v)),
+}
+_TAILORING_TARGETS = {"Pending", "Stitched", "Delivered"}
+_EMB_TARGETS = {"Required", "In Progress", "Finished"}
+
 @router.post("/jobwork/move")
 async def move_jobwork(req: StatusUpdateRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
-    update_fields = {}
-    if req.new_status in ["Pending", "Stitched", "Delivered"]:
-        update_fields["tailoring_status"] = req.new_status
-    elif req.new_status in ["Required", "In Progress", "Finished"]:
-        update_fields["embroidery_status"] = req.new_status
-        if req.karigar:
-            update_fields["karigar"] = req.karigar
-    if not update_fields:
-        return {"message": "0 items moved"}
-    bulk_ops = [UpdateOne({"id": item_id}, {"$set": update_fields}) for item_id in req.item_ids]
+    if req.new_status in _TAILORING_TARGETS:
+        kind, field = "tailoring", "tailoring_status"
+    elif req.new_status in _EMB_TARGETS:
+        kind, field = "embroidery", "embroidery_status"
+    else:
+        return {"message": "0 items moved", "skipped": len(req.item_ids)}
+
+    allowed, canon = _MOVE_ALLOWED[kind]
+    docs = await db.items.find(
+        {"id": {"$in": req.item_ids}}, {"_id": 0, "id": 1, field: 1}
+    ).to_list(len(req.item_ids))
+    legal_ids = [
+        d["id"] for d in docs
+        if req.new_status in allowed.get(canon(d.get(field) or ""), set())
+    ]
+    skipped = len(req.item_ids) - len(legal_ids)
+    if not legal_ids:
+        return {"message": "0 items moved", "skipped": skipped}
+
+    update_fields = {field: req.new_status}
+    if kind == "embroidery" and req.karigar:
+        update_fields["karigar"] = req.karigar
+    bulk_ops = [UpdateOne({"id": item_id}, {"$set": update_fields}) for item_id in legal_ids]
     result = await db.items.bulk_write(bulk_ops, ordered=False)
-    await audit_log(db, "move", current_user, "jobwork", f"count:{len(req.item_ids)}", {"status": req.new_status, "count": len(req.item_ids)})
-    return {"message": f"{result.modified_count} items moved to {req.new_status}"}
+    await audit_log(db, "move", current_user, "jobwork", f"count:{len(legal_ids)}", {"status": req.new_status, "count": len(legal_ids), "skipped": skipped})
+    msg = f"{result.modified_count} items moved to {req.new_status}"
+    if skipped:
+        msg += f" ({skipped} skipped — invalid transition)"
+    return {"message": msg, "moved": result.modified_count, "skipped": skipped}
 
 @router.post("/jobwork/move-back")
 async def move_jobwork_back(req: MoveBackRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):

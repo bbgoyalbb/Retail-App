@@ -276,10 +276,11 @@ async def get_refs(db: AsyncIOMotorDatabase = Depends(get_db), name: Optional[st
 @router.get("/bills/next-ref")
 async def get_next_ref(date: str, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
     try:
+        validate_date(date, "bill date")
         parts = date.split("-")
         date_suffix = f"{parts[2]}{parts[1]}{parts[0][2:]}"
-    except Exception:
-        date_suffix = "000000"
+    except (ValueError, IndexError):
+        raise HTTPException(status_code=400, detail="Invalid date format — expected YYYY-MM-DD")
     counter_key = f"bill_seq_{date}"
     counter_doc = await db.counters.find_one({"_id": counter_key})
     if counter_doc:

@@ -13,7 +13,7 @@ from .deps import get_db, get_current_user_dep
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
 import auth as auth_module
 from auth import audit_log
-from .models import ItemCreateRequest, ItemUpdateRequest, BulkDeleteRequest, GroupCreateRequest, GroupUpdateRequest
+from .models import ItemCreateRequest, ItemUpdateRequest, BulkDeleteRequest, GroupCreateRequest, GroupUpdateRequest, validate_date
 from constants import TAILORING_STATUS, EMBROIDERY_STATUS, tailoring_status_values, embroidery_status_values
 
 router = APIRouter()
@@ -76,6 +76,19 @@ async def update_item(item_id: str, req: ItemUpdateRequest, db: AsyncIOMotorData
     # must stay numeric/string since reads (invoice, aggregations) expect them.
     update_fields = {f: v for f, v in req.model_dump(exclude_unset=True, exclude_none=True).items()}
 
+    # Ref identifies the whole bill — changing it on one item would silently
+    # split the order and orphan its advances/settlements.
+    if "ref" in update_fields and update_fields["ref"] != item.get("ref"):
+        raise HTTPException(status_code=400, detail="Ref cannot be changed")
+
+    # Sanity bounds on editable numerics (received/pending may legitimately
+    # be negative — they store credit — so only price/qty/discount are checked).
+    for f, lo, hi in (("price", 0, None), ("qty", 0, None), ("discount", 0, 100)):
+        if f in update_fields:
+            v = update_fields[f]
+            if not isinstance(v, (int, float)) or v < lo or (hi is not None and v > hi):
+                raise HTTPException(status_code=400, detail=f"Invalid {f} value")
+
     # Recalculate fabric_amount and fabric_pending if price/qty/discount changed
     # Skip recalculation for cancelled items — their amounts are intentionally zeroed.
     if not item.get("cancelled") and any(f in update_fields for f in ["price", "qty", "discount"]):
@@ -115,6 +128,14 @@ async def delete_item(item_id: str, db: AsyncIOMotorDatabase = Depends(get_db), 
 @router.post("/items")
 async def create_item(req: ItemCreateRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
     """Create a new item for an existing order."""
+    # The ref must belong to an existing bill — otherwise the item is an
+    # orphan that no settlement/advance/daybook flow can reach.
+    if not await db.items.find_one({"ref": req.ref}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail=f"Ref '{req.ref}' not found")
+    try:
+        validate_date(req.date, "item date")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     item_id = str(uuid.uuid4())
     
     # Initialize all fields with defaults

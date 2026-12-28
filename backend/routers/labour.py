@@ -9,7 +9,7 @@ import uuid
 import re
 from pymongo import UpdateOne
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from .deps import get_db, get_current_user_dep
+from .deps import get_db, get_current_user_dep, warn_if_capped
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
 import auth as auth_module
 from auth import audit_log
@@ -76,7 +76,7 @@ async def get_labour_items(db: AsyncIOMotorDatabase = Depends(get_db), filter_ty
         order.append("emb")
 
     results = await asyncio.gather(*coros)
-    result_map = dict(zip(order, results))
+    result_map = {k: warn_if_capped(v, 500, f"GET /labour {k}") for k, v in zip(order, results)}
 
     items = []
     for item in result_map.get("tail", []):

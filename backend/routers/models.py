@@ -210,23 +210,6 @@ class GroupUpdateRequest(BaseModel):
 
 class OrderDeliverRequest(BaseModel):
     order_no: str = Field(..., min_length=1, description="Order number to mark as delivered")
-    labour_amount: Optional[float] = None
-    labour_paid: Optional[str] = None
-    labour_pay_date: Optional[str] = None
-    labour_payment_mode: Optional[str] = None
-    emb_labour_amount: Optional[float] = None
-    emb_labour_paid: Optional[str] = None
-    emb_labour_date: Optional[str] = None
-    emb_labour_payment_mode: Optional[str] = None
-    emb_labour_payment_id: Optional[str] = None
-    labour_payment_id: Optional[str] = None
-    tally_fabric: Optional[bool] = None
-    tally_tailoring: Optional[bool] = None
-    tally_embroidery: Optional[bool] = None
-    tally_addon: Optional[bool] = None
-    cancelled: Optional[bool] = None
-    cancelled_at: Optional[str] = None
-    cancelled_ref: Optional[str] = None
 
 class ItemCreateRequest(BaseModel):
     ref: str

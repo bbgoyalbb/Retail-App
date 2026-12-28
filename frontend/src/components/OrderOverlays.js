@@ -47,15 +47,25 @@ export function TailoringOverlay({ group, onClose, onSuccess }) {
       });
 
       // Call API for each group
+      const warnings = [];
       for (const g of Object.values(groups || {})) {
-        await assignTailoring({
+        const res = await assignTailoring({
           item_ids: g.items.map(i => i.item_id),
           order_no: g.order_no,
           delivery_date: g.delivery_date,
           assignments: g.items,
         });
+        if (res?.reassigned?.length) warnings.push(`${res.reassigned.length} item(s) moved from another order`);
+        if (res?.embroidery_reset?.length) warnings.push(`${res.embroidery_reset.length} item(s) had embroidery status reset`);
       }
       onSuccess();
+      if (warnings.length) {
+        toast({
+          title: "Assignment warnings",
+          description: warnings.join("; "),
+          variant: "destructive",
+        });
+      }
     } catch (error) {
       console.error("Failed to save tailoring assignments:", error);
       toast({
