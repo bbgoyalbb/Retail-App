@@ -815,7 +815,7 @@ export default function Daybook() {
               variant={showSummary ? "default" : "outline"}
               size="sm"
               onClick={() => setShowSummary(s => !s)}
-              className="h-9 px-4 rounded-full text-[10px] font-black uppercase tracking-widest gap-2"
+              className="h-9 px-4 rounded-full text-[10px] font-black uppercase tracking-widest gap-2 whitespace-nowrap"
             >
               <CurrencyInr size={14} weight="bold" aria-hidden="true" />
               ₹{fmt(summaryStats.total)}
@@ -893,12 +893,12 @@ export default function Daybook() {
                 <div className="px-6 py-3 border-b border-border/50 bg-muted/30">
                   <span className="text-[9px] font-black uppercase tracking-[0.2em] text-muted-foreground">Channel Breakdown</span>
                 </div>
-                <div className="flex-1 p-6 flex flex-wrap gap-8 items-center">
+                <div className="flex-1 p-6 flex gap-8 items-center overflow-x-auto no-scrollbar">
                   {Object.entries(summaryStats.byMode)
                     .filter(([,v]) => v !== 0)
                     .sort((a,b) => b[1]-a[1])
                     .map(([mode, amt]) => (
-                      <div key={mode} className="flex flex-col">
+                      <div key={mode} className="flex flex-col flex-shrink-0">
                         <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold opacity-60 leading-none mb-1">{mode}</span>
                         <span className="font-mono text-base font-black text-foreground tracking-tighter">₹{fmt(amt)}</span>
                       </div>
@@ -914,8 +914,8 @@ export default function Daybook() {
       {/* Filters Bar */}
       <Card className="bg-card border-none shadow-lg shadow-black/5 overflow-hidden">
         <div className="absolute top-0 left-0 w-1.5 h-full bg-primary" />
-        <CardContent className="p-4 flex flex-wrap gap-6 items-center">
-          <div className="flex items-center gap-3">
+        <CardContent className="p-4 flex gap-4 sm:gap-6 items-center overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-3 flex-shrink-0">
             <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Timeline</label>
             <div className="relative group">
               <select 
@@ -932,7 +932,7 @@ export default function Daybook() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-shrink-0">
             <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Reference</label>
             <div className="relative group">
               <select 
@@ -946,7 +946,7 @@ export default function Daybook() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-shrink-0">
             <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Stakeholder</label>
             <div className="relative group">
               <select 
@@ -960,7 +960,7 @@ export default function Daybook() {
             </div>
           </div>
 
-          <div className="sm:ml-auto flex items-center gap-3 p-2 bg-muted/50 rounded-xl">
+          <div className="sm:ml-auto flex items-center gap-3 p-2 bg-muted/50 rounded-xl flex-shrink-0">
             <Info size={16} className="text-muted-foreground" weight="duotone" />
             <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
               {entries.length} Transaction Records
