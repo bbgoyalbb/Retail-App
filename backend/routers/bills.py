@@ -15,7 +15,8 @@ from .deps import get_db, get_current_user_dep, warn_if_capped
 from data_quality import round_money, determine_payment_status, build_payment_mode_label
 import auth as auth_module
 from auth import audit_log
-from .models import ADDON_ITEMS, ARTICLE_TYPES, BillLineItem, CreateBillRequest, PAYMENT_MODES, TAILORING_RATES, validate_date
+from .models import ADDON_ITEMS, ARTICLE_TYPES, BillLineItem, CreateBillRequest, PAYMENT_MODES, TAILORING_RATES, merge_settings, validate_date
+from .settlements import _distribute_by_pending
 from constants import TAILORING_STATUS, EMBROIDERY_STATUS, tailoring_status_values, embroidery_status_values
 
 router = APIRouter()
@@ -376,24 +377,51 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
     modes_str = ", ".join(req.payment_modes) if req.payment_modes else "Cash"
     tailoring_status = TAILORING_STATUS["Awaiting Order"] if req.needs_tailoring else "N/A"
 
-    fabric_only_total = 0
-    addon_only_total = 0
-    tailoring_only_total = 0
+    # Use the same customizable rates as tailoring assignment — the hardcoded
+    # TAILORING_RATES fallback only applies when settings have no entry.
+    stored_settings = await db.settings.find_one({"key": "app_settings"}, {"_id": 0})
+    tailoring_rates = merge_settings(stored_settings).get("tailoring_rates", {})
+
+    def _rates_for(article_type):
+        rate_data = tailoring_rates.get(article_type)
+        if isinstance(rate_data, dict):
+            return rate_data.get("tailoring", 0), rate_data.get("labour", 0)
+        return TAILORING_RATES.get(article_type, (0, 0))
+
+    # Per-item category amounts — needed for totals and for pro-rata
+    # distribution of amount_paid across fabric + add-on + tailoring.
+    item_calc = []
     for item in req.items:
-        fabric_only_total += round_money((item.price - item.price * item.discount / 100) * item.qty)
-        addon_only_total += round_money(sum(float(a.get("price") or 0) for a in (item.addons or [])))
-        # Calculate tailoring amount based on article type
-        item_article_type = item.article_type or "N/A"
-        tail_amt, _ = TAILORING_RATES.get(item_article_type, (0, 0)) if item_article_type != "N/A" else (0, 0)
-        tailoring_only_total += tail_amt
+        at = item.article_type or "N/A"
+        tail_amt, labour_amt = _rates_for(at) if at != "N/A" else (0, 0)
+        item_calc.append({
+            "fabric":    round_money((item.price - item.price * item.discount / 100) * item.qty),
+            "addon":     round_money(sum(float(a.get("price") or 0) for a in (item.addons or []))),
+            "tailoring": tail_amt,
+            "labour":    labour_amt,
+        })
+
+    fabric_only_total    = round_money(sum(c["fabric"]    for c in item_calc))
+    addon_only_total     = round_money(sum(c["addon"]     for c in item_calc))
+    tailoring_only_total = round_money(sum(c["tailoring"] for c in item_calc))
     grand_total = round_money(fabric_only_total + addon_only_total + tailoring_only_total)
 
     # No hard block: amount_paid may be less than, equal to, or greater than grand_total.
     # Any amount received marks the section as Settled; pending stores the actual difference.
 
+    # Pro-rata shares of amount_paid across every nonzero (item, category)
+    # charge, so a settled bill distributes payment over fabric + add-on +
+    # tailoring exactly like a settlement would.
+    settle_shares = {}
+    if req.is_settled and grand_total != 0:
+        cells = [(idx, cat, calc[cat])
+                 for idx, calc in enumerate(item_calc)
+                 for cat in ("fabric", "addon", "tailoring")
+                 if calc[cat] != 0]
+        shares = _distribute_by_pending([c[2] for c in cells], req.amount_paid)
+        settle_shares = {(idx, cat): share for (idx, cat, _), share in zip(cells, shares)}
+
     items_to_insert = []
-    running_paid = 0
-    running_discount = 0
 
     for idx, item in enumerate(req.items):
         item_total = round_money((item.price - item.price * item.discount / 100) * item.qty)
@@ -404,8 +432,10 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
         item_delivery_date = item.delivery_date   or "N/A"
         item_emb_status    = item.embroidery_status or "N/A"
 
+        calc = item_calc[idx]
+
         # Calculate tailoring and labour amounts based on article type
-        tail_amt, labour_amt = TAILORING_RATES.get(item_article_type, (0, 0)) if item_article_type != "N/A" else (0, 0)
+        tail_amt, labour_amt = calc["tailoring"], calc["labour"]
 
         # If an order_no was already set on the line, tailoring starts as Pending
         item_tailoring_status = TAILORING_STATUS["Pending"] if item_order_no != "N/A" else tailoring_status
@@ -467,29 +497,26 @@ async def create_bill(req: CreateBillRequest, db: AsyncIOMotorDatabase = Depends
         }
 
         if effective_settled:
-            # Pro-rata fabric payment only over fabric_only_total (addons handled separately below)
-            fabric_diff = fabric_only_total - req.amount_paid
-            if idx == len(req.items) - 1:
-                item_discount = round_money(fabric_diff - running_discount)
-                item_paid = round_money(req.amount_paid - running_paid)
-            else:
-                # != 0 (not > 0): negative fabric totals (return bills) pro-rate
-                # correctly since item_total and amount_paid share the sign.
-                item_discount = round_money(item_total * (fabric_diff / fabric_only_total)) if fabric_only_total != 0 else 0
-                item_paid = round_money(item_total * (req.amount_paid / fabric_only_total)) if fabric_only_total != 0 else 0
-                running_discount += item_discount
-                running_paid += item_paid
+            # Pro-rata payment across every charged category (fabric + add-on +
+            # tailoring) — pending = amount - received keeps the books balanced.
+            fab_received   = settle_shares.get((idx, "fabric"),    0.0)
+            addon_received = settle_shares.get((idx, "addon"),     0.0)
+            tail_received  = settle_shares.get((idx, "tailoring"), 0.0)
 
             doc = {
                 **base_doc,
                 "fabric_pay_mode": f"Settled - {modes_str}",
                 "fabric_pay_date": req.payment_date,
-                "fabric_pending": item_discount,
-                "fabric_received": item_paid,
+                "fabric_pending": round_money(item_total - fab_received),
+                "fabric_received": fab_received,
                 "addon_pay_mode": f"Settled - {modes_str}" if item_addon_amount != 0 else "N/A",
                 "addon_pay_date": req.payment_date if item_addon_amount != 0 else "N/A",
-                "addon_received": item_addon_amount,
-                "addon_pending": 0,
+                "addon_received": addon_received,
+                "addon_pending": round_money(item_addon_amount - addon_received),
+                "tailoring_pay_mode": f"Settled - {modes_str}" if tail_amt != 0 else base_doc["tailoring_pay_mode"],
+                "tailoring_pay_date": req.payment_date if tail_amt != 0 else base_doc["tailoring_pay_date"],
+                "tailoring_received": tail_received,
+                "tailoring_pending": round_money(tail_amt - tail_received),
             }
         else:
             doc = {
