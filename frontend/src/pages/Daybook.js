@@ -922,7 +922,7 @@ export default function Daybook() {
                 data-testid="daybook-date-filter" 
                 value={dateFilter} 
                 onChange={e => setDateFilter(e.target.value)} 
-                className="h-10 pl-4 pr-10 text-[11px] font-black uppercase tracking-widest bg-background border border-border/50 rounded-xl appearance-none focus:ring-2 focus:ring-primary/20 outline-none transition-all cursor-pointer group-hover:border-primary/50"
+                className="h-10 w-[160px] pl-4 pr-10 text-[11px] font-black uppercase tracking-widest bg-background border border-border/50 rounded-xl appearance-none focus:ring-2 focus:ring-primary/20 outline-none transition-all cursor-pointer group-hover:border-primary/50"
               >
                 <option value="All">Complete Archive</option>
                 <option value={todayStr}>Today ({todayStr})</option>
@@ -938,7 +938,7 @@ export default function Daybook() {
               <select 
                 value={refFilter} 
                 onChange={e => setRefFilter(e.target.value)} 
-                className="h-10 pl-4 pr-10 text-[11px] font-black uppercase tracking-widest bg-background border border-border/50 rounded-xl appearance-none focus:ring-2 focus:ring-primary/20 outline-none transition-all cursor-pointer group-hover:border-primary/50"
+                className="h-10 w-[160px] pl-4 pr-10 text-[11px] font-black uppercase tracking-widest bg-background border border-border/50 rounded-xl appearance-none focus:ring-2 focus:ring-primary/20 outline-none transition-all cursor-pointer group-hover:border-primary/50"
               >
                 {uniqueRefs.map(r => <option key={r} value={r}>{r === "All" ? "Global Filter" : r}</option>)}
               </select>
@@ -952,7 +952,7 @@ export default function Daybook() {
               <select 
                 value={nameFilter} 
                 onChange={e => setNameFilter(e.target.value)} 
-                className="h-10 pl-4 pr-10 text-[11px] font-black uppercase tracking-widest bg-background border border-border/50 rounded-xl appearance-none focus:ring-2 focus:ring-primary/20 outline-none transition-all cursor-pointer group-hover:border-primary/50"
+                className="h-10 w-[160px] pl-4 pr-10 text-[11px] font-black uppercase tracking-widest bg-background border border-border/50 rounded-xl appearance-none focus:ring-2 focus:ring-primary/20 outline-none transition-all cursor-pointer group-hover:border-primary/50"
               >
                 {uniqueNames.map(n => <option key={n} value={n}>{n === "All" ? "All Customers" : n}</option>)}
               </select>

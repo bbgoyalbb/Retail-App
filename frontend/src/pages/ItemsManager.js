@@ -794,7 +794,7 @@ return (
       {/* Detail pane */}
       <div className={cn(
         "bg-background overflow-hidden border-l border-border/50 relative flex-shrink-0",
-        detailOpen ? "w-full sm:w-[50%] lg:w-[40%] xl:w-[35%]" : "w-0"
+        detailOpen ? "w-full sm:w-[48%] lg:w-[36%] xl:w-[32%]" : "w-0"
       )}>
         <div className="absolute inset-0 flex flex-col">
           <OrderDetailPane
