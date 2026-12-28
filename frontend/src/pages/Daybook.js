@@ -440,7 +440,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                   <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Emb.</th>
                   <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Add-on</th>
                   <th className="px-3 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground text-right">Advance</th>
-                  <th className="px-4 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-primary text-right cursor-pointer hover:text-primary transition-colors whitespace-nowrap" onClick={() => handleSort("total")}>
+                  <th className="px-4 py-4 text-[10px] font-black uppercase tracking-[0.2em] text-primary text-right cursor-pointer hover:text-primary transition-colors whitespace-nowrap sticky right-0 bg-muted/30 z-20 border-l border-border/50" onClick={() => handleSort("total")}>
                     Total {sortKey === "total" ? (sortDir === "asc" ? "↑" : "↓") : ""}
                   </th>
                 </tr>
@@ -535,7 +535,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                         {tallyCell("embroidery", entry.embroidery)}
                         {tallyCell("addon",      entry.addon)}
                         {tallyCell("advance",    entry.advance)}
-                        <td className="px-4 py-4 bg-primary/[0.01]">
+                        <td className="px-4 py-4 sticky right-0 z-10 bg-background border-l border-border/30">
                           <div className="flex items-center justify-end gap-2">
                             <div className="flex flex-col items-end">
                               <span className="font-mono text-sm font-black text-primary tracking-tighter">₹{fmt(entry.total)}</span>
