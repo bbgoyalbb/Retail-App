@@ -512,7 +512,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                     rows.push(
                       <tr key={rowKey(entry)} className={cn("hover:bg-primary/[0.02] transition-colors group", activeRefs?.has(rowKey(entry)) && "bg-primary/[0.05]")}>
                         <td className="px-4 py-4">
-                          <span className="font-mono text-[11px] font-black text-muted-foreground/60">{entry.date || "—"}</span>
+                          <span className="font-mono text-[11px] font-black text-muted-foreground/60 whitespace-nowrap">{entry.date || "—"}</span>
                         </td>
                         <td className="px-4 py-4">
                           <button
@@ -528,7 +528,7 @@ function DaybookTable({ entries, onCategoryTally, loading, dateFilter, refFilter
                           </button>
                         </td>
                         <td className="px-4 py-4">
-                          <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors uppercase tracking-tight">{entry.name}</span>
+                          <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors uppercase tracking-tight whitespace-nowrap">{entry.name}</span>
                         </td>
                         {tallyCell("fabric",     entry.fabric)}
                         {tallyCell("tailoring",  entry.tailoring)}
@@ -1031,6 +1031,7 @@ export default function Daybook() {
           onSuccess={handlePaneSettled}
         />
       )}
+
     </div>
   );
 }
