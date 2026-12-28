@@ -66,6 +66,8 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
   // Confirms / prompts
   const [delConfirm, setDelConfirm] = useState(null);
   const [delMode, setDelMode] = useState(null);
+  const [delAdvances, setDelAdvances] = useState(null);   // null = not checked yet; [] = none; [..] = leftovers
+  const [delAdvSel, setDelAdvSel] = useState(() => new Set());
   const [cancelConfirm, setCancelConfirm] = useState(null);
   const [mismatchPrompt, setMismatchPrompt] = useState(null);
   const [reSettlePrompt, setReSettlePrompt] = useState(null);
@@ -256,6 +258,28 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
 
   const handleDelete = async () => {
     if (!delConfirm) return;
+
+    // Phase 1: before deleting, look for advance entries still linked to the
+    // ref(s). If any exist, show them for per-entry keep/delete choice.
+    let advIdsToDelete = [];
+    if (delAdvances === null) {
+      const refs = delMode === "order"
+        ? [...new Set(delConfirm.items.map(i => i.ref).filter(Boolean))]
+        : [delConfirm.ref].filter(Boolean);
+      let leftovers = [];
+      try {
+        const res = await getAdvances({ refs: refs.join(",") });
+        leftovers = res.data || [];
+      } catch { /* if lookup fails, proceed with item deletion as before */ }
+      if (leftovers.length > 0) {
+        setDelAdvances(leftovers);
+        setDelAdvSel(new Set(leftovers.map(a => a.id)));
+        return;
+      }
+    } else {
+      advIdsToDelete = [...delAdvSel];
+    }
+
     try {
       let delFailed = 0;
       if (delMode === "order") {
@@ -269,6 +293,15 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
       } else {
         toast({ title: "Deleted", description: delMode === "order" ? `Order ${delConfirm.ref} deleted` : "Item deleted" });
       }
+      // Remove the advance entries the user chose to delete alongside.
+      if (advIdsToDelete.length > 0) {
+        const ars = await Promise.allSettled(advIdsToDelete.map(id => deleteAdvance(id)));
+        const advFailed = ars.filter(r => r.status === "rejected").length;
+        if (advFailed > 0) {
+          toast({ title: "Warning", description: `${advFailed} linked advance entr${advFailed === 1 ? "y" : "ies"} could not be deleted`, variant: "destructive" });
+        }
+        invalidateAdvancesCache();
+      }
     } catch {
       toast({ title: "Error", description: "Failed to delete", variant: "destructive" });
     }
@@ -277,8 +310,17 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
     const deadRefs = delMode === "order"
       ? [...new Set(delConfirm.items.map(i => i.ref).filter(Boolean))]
       : [delConfirm.ref].filter(Boolean);
-    setDelConfirm(null); invalidateItemsCache(); invalidateCustomersCache();
+    setDelConfirm(null); setDelAdvances(null); setDelAdvSel(new Set());
+    invalidateItemsCache(); invalidateCustomersCache();
     changed(deadRefs, deadRefs);
+  };
+
+  const toggleDelAdvance = (id) => {
+    setDelAdvSel(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
   };
 
   const handleCancelOrder = async (group) => {
@@ -317,7 +359,14 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
     setShowSectionSelector(false);
   };
 
-  const requestDeleteItem = (item) => { setDelConfirm(item); setDelMode("item"); };
+  const requestDeleteItem = (item) => {
+    setDelConfirm(item); setDelMode("item");
+    setDelAdvances(null); setDelAdvSel(new Set());
+  };
+
+  const closeDeleteConfirm = () => {
+    setDelConfirm(null); setDelAdvances(null); setDelAdvSel(new Set());
+  };
 
   const _sf = selectedSection ? (
     selectedSection === "tailoring"
@@ -343,6 +392,7 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
       handleAdvChange, handleNewAdvChange, addNewAdvance, removeNewAdvance, markAdvDelete,
       addNewItem, saving, saveEdits, cancelEdit,
       delConfirm, setDelConfirm, delMode, handleDelete,
+      delAdvances, delAdvSel, toggleDelAdvance, closeDeleteConfirm,
       cancelConfirm, setCancelConfirm, handleCancelOrder,
       mismatchPrompt, setMismatchPrompt,
       reSettlePrompt, setReSettlePrompt,

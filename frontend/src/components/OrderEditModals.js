@@ -225,9 +225,31 @@ export default function OrderEditModals({ editing, settlementOpen = false }) {
                   ? <>Order <span className="font-mono font-black text-foreground">{e.delConfirm.ref}</span> and all its {e.delConfirm.items?.length||0} articles will be permanently removed.</>
                   : <>Article <span className="font-mono font-black text-foreground">{e.delConfirm.barcode}</span> will be permanently deleted from the system.</>}
               </p>
+              {e.delAdvances?.length > 0 && (
+                <div className="text-left border border-warning/30 rounded-md p-3 bg-warning/5 space-y-2">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-warning">Linked advance entries found</p>
+                  {e.delAdvances.map(a => (
+                    <label key={a.id} className="flex items-center gap-2 text-[11px] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={e.delAdvSel.has(a.id)}
+                        onChange={() => e.toggleDelAdvance(a.id)}
+                        className="accent-warning"
+                      />
+                      <span className="font-mono text-muted-foreground w-16 flex-shrink-0">{a.date}</span>
+                      <span className="flex-1 truncate font-bold text-foreground">{a.name || a.ref}</span>
+                      <span className={a.amount < 0 ? "text-destructive font-black" : "text-foreground font-black"}>₹{Number(a.amount).toFixed(2)}</span>
+                      <span className="text-muted-foreground text-[9px] uppercase">{a.mode}</span>
+                    </label>
+                  ))}
+                  <p className="text-[9px] text-muted-foreground">Uncheck entries to keep them after deletion.</p>
+                </div>
+              )}
               <div className="flex flex-col gap-2 pt-2">
-                <Button variant="destructive" onClick={e.handleDelete} className="w-full font-black uppercase tracking-widest text-[10px] h-11">Confirm Deletion</Button>
-                <Button variant="ghost" onClick={() => e.setDelConfirm(null)} className="w-full font-black uppercase tracking-widest text-[10px] h-11">Keep It</Button>
+                <Button variant="destructive" onClick={e.handleDelete} className="w-full font-black uppercase tracking-widest text-[10px] h-11">
+                  {e.delAdvances?.length > 0 ? "Delete & Remove Selected" : "Confirm Deletion"}
+                </Button>
+                <Button variant="ghost" onClick={e.closeDeleteConfirm || (() => e.setDelConfirm(null))} className="w-full font-black uppercase tracking-widest text-[10px] h-11">Keep It</Button>
               </div>
             </CardContent>
           </Card>
