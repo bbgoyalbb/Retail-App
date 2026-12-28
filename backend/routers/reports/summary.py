@@ -53,9 +53,18 @@ async def get_summary_report(db: AsyncIOMotorDatabase = Depends(get_db), date_fr
             "mode_counts_ao":   [{"$match": {"addon_pay_mode":      {"$regex": "^Settled"}}}, {"$group": {"_id": "$addon_pay_mode",      "amount": {"$sum": "$addon_received"}}}],
         }}
     ]
+    # Advances carry their own payment `date` — apply the same window so a
+    # filtered report doesn't sum advances from outside the range.
+    adv_match = {}
+    if date_from or date_to:
+        adv_match["date"] = {}
+        if date_from:
+            adv_match["date"]["$gte"] = date_from
+        if date_to:
+            adv_match["date"]["$lte"] = date_to
     res_list, adv = await asyncio.gather(
         db.items.aggregate(pipeline).to_list(1),
-        db.advances.aggregate([{"$group": {"_id": None, "total": {"$sum": "$amount"}}}]).to_list(1),
+        db.advances.aggregate([{"$match": adv_match}, {"$group": {"_id": None, "total": {"$sum": "$amount"}}}]).to_list(1),
     )
     r = res_list[0] if res_list else {}
     t = r.get("totals", [{}])[0] if r.get("totals") else {}
