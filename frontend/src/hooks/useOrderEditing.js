@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   getItems, getItem, getAdvances, updateItem, deleteItem, createItem,
-  updateAdvance, createAdvance, deleteAdvance,
+  updateAdvance, createAdvance, deleteAdvance, getGroup,
   getSettings, getPublicSettings,
   invalidateItemsCache, invalidateAdvancesCache, invalidateCustomersCache,
 } from "@/api";
@@ -74,6 +74,35 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
   const reSettlePrompt = reSettleQueue[0] || null;
   const dismissReSettle = useCallback(() => setReSettleQueue(q => q.slice(1)), []);
   const setReSettlePrompt = (v) => setReSettleQueue(v ? [v] : []);
+
+  // Group-rename prompt: renaming the customer on a grouped article leaves the
+  // other members under the old name — offer to propagate the rename.
+  const [grpRenameQueue, setGrpRenameQueue] = useState([]);
+  const grpRenamePrompt = grpRenameQueue[0] || null;
+  const dismissGrpRename = useCallback(() => setGrpRenameQueue(q => q.slice(1)), []);
+  const applyGroupRename = async (p) => {
+    try {
+      const g = await getGroup(p.group_id);
+      const oldNorm = String(p.old_name || "").trim().toLowerCase();
+      const members = (g.items || []).filter(i =>
+        String(i.name || "").trim().toLowerCase() === oldNorm && i.name !== p.new_name
+      );
+      const rs = await Promise.allSettled(members.map(i => updateItem(i.id, { name: p.new_name })));
+      const ok = rs.filter(r => r.status === "fulfilled").length;
+      const fail = members.length - ok;
+      toast({
+        title: fail === 0 ? "Group Renamed" : "Partial Rename",
+        description: fail === 0
+          ? `${ok} article${ok === 1 ? "" : "s"} updated to "${p.new_name}"`
+          : `${ok} updated, ${fail} failed`,
+        variant: fail === 0 ? "default" : "destructive",
+      });
+      if (ok > 0) invalidateItemsCache();
+    } catch {
+      toast({ title: "Error", description: "Failed to rename group members", variant: "destructive" });
+    }
+    dismissGrpRename();
+  };
 
   const changed = useCallback((refs, deletedRefs = []) => {
     invalidateItemsCache();
@@ -237,13 +266,16 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
       return;
     }
     // Items
-    let ok=0, fail=0, allMM=[], affRefs=new Set(); const reMap=new Map();
+    let ok=0, fail=0, allMM=[], affRefs=new Set(); const reMap=new Map(); const grpMap=new Map();
     const existingIds = Object.keys(editData).filter(id => !newItemIds.includes(id));
     const existingResults = await Promise.allSettled(existingIds.map(async id => {
       const orig=originalData[id], cur=editData[id]; const ch={};
       Object.keys(cur).forEach(k=>{ if(JSON.stringify(cur[k])!==JSON.stringify(orig[k])) ch[k]=cur[k]; });
       const mm=detectMismatches(orig,cur); if(mm.length){allMM.push(...mm);affRefs.add(orig.ref);}
       const sc=detectSettledChanges(orig,cur); if(sc.length){const e2=reMap.get(orig.ref)||{ref:orig.ref,customer:orig.name,sections:[]}; e2.sections.push(...sc); reMap.set(orig.ref,e2);}
+      if (ch.name !== undefined && orig.group_id && !grpMap.has(orig.group_id)) {
+        grpMap.set(orig.group_id, { group_id: orig.group_id, group_name: orig.group_name || "", old_name: orig.name, new_name: ch.name });
+      }
       if (Object.keys(ch).length) await updateItem(id, ch);
     }));
     existingResults.forEach(r => r.status === "fulfilled" ? ok++ : fail++);
@@ -255,6 +287,7 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
       else if (reMap.size) { setReSettleQueue([...reMap.values()]); toast({ title:"Success", description:`${ok} items saved` }); }
       else { toast({ title:"Success", description:`${ok} items saved` }); }
     } else { toast({ title:"Partial Success", description:`${fail} failed, ${ok} saved`, variant: "destructive" }); }
+    if (grpMap.size) setGrpRenameQueue([...grpMap.values()]);
     invalidateItemsCache();
     changed(affectedRefs);
   };
@@ -399,6 +432,7 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
       cancelConfirm, setCancelConfirm, handleCancelOrder,
       mismatchPrompt, setMismatchPrompt,
       reSettlePrompt, setReSettlePrompt, dismissReSettle,
+      grpRenamePrompt, dismissGrpRename, applyGroupRename,
       openSettlement: onOpenSettlement,
       getOrderName,
     },

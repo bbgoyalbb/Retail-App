@@ -361,6 +361,34 @@ export default function OrderEditModals({ editing, settlementOpen = false }) {
           </Card>
         </div>
       )}
+
+      {/* ════ GROUP RENAME PROMPT ════ */}
+      {e.grpRenamePrompt && (
+        <div className="fixed inset-0 bg-black/60 z-[300] flex items-center justify-center p-4">
+          <Card className="max-w-md w-full shadow-2xl border-warning/30 animate-in zoom-in-95 duration-150">
+            <CardHeader className="pb-4">
+              <CardTitle className="text-lg font-black uppercase tracking-[0.2em] text-warning">Group Name Mismatch</CardTitle>
+              <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">Article renamed inside a grouped order</p>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="p-3 bg-muted/30 rounded-lg border border-border/50 space-y-1">
+                <div className="text-[10px] font-black uppercase tracking-widest">{e.grpRenamePrompt.group_name || "Group"}</div>
+                <div className="flex items-center gap-2 font-mono text-xs">
+                  <span className="text-muted-foreground/50 line-through">{e.grpRenamePrompt.old_name}</span>
+                  <span className="text-primary font-black">→ {e.grpRenamePrompt.new_name}</span>
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">Other articles in this group still show the old customer name.</p>
+              <div className="flex gap-3 pt-2">
+                <Button variant="ghost" onClick={() => e.dismissGrpRename?.()} className="flex-1 font-black uppercase tracking-widest text-[10px]">Keep Only This</Button>
+                <Button onClick={() => e.applyGroupRename?.(e.grpRenamePrompt)} className="flex-1 font-black uppercase tracking-widest text-[10px] gap-2 shadow-lg shadow-primary/20">
+                  Rename All Members <CaretRight size={14} weight="bold" />
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </>
   );
 }
