@@ -646,28 +646,6 @@ export default function Daybook() {
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    if (!initialLoadDone.current) { initialLoadDone.current = true; return; }
-    loadData();
-    // Reload the date list too — new transactions can create entries on
-    // dates that weren't in the list when the page mounted.
-    const handler = () => {
-      loadData();
-      loadDates();
-      // Keep the open order pane in sync with writes made anywhere
-      // (settlements, edits, deletes, another tab).
-      if (paneSelectionRef.current.length) {
-        refreshPane(paneSelectionRef.current.map(p => p.ref));
-      }
-    };
-    dataEvents.addEventListener("daybook", handler);
-    dataEvents.addEventListener("data:changed", handler);
-    return () => {
-      dataEvents.removeEventListener("daybook", handler);
-      dataEvents.removeEventListener("data:changed", handler);
-    };
-  }, [loadData, loadDates, refreshPane]);
-
   const handleCategoryTally = async (ref, date, category, action) => {
     await tallyEntries({ entry_ids: [ref], date, category, action });
     invalidateDaybookPendingCache();
@@ -779,6 +757,28 @@ export default function Daybook() {
     () => new Set(paneSelection.map(p => `${p.date}__${p.ref}`)),
     [paneSelection]
   );
+
+  useEffect(() => {
+    if (!initialLoadDone.current) { initialLoadDone.current = true; return; }
+    loadData();
+    // Reload the date list too — new transactions can create entries on
+    // dates that weren't in the list when the page mounted.
+    const handler = () => {
+      loadData();
+      loadDates();
+      // Keep the open order pane in sync with writes made anywhere
+      // (settlements, edits, deletes, another tab).
+      if (paneSelectionRef.current.length) {
+        refreshPane(paneSelectionRef.current.map(p => p.ref));
+      }
+    };
+    dataEvents.addEventListener("daybook", handler);
+    dataEvents.addEventListener("data:changed", handler);
+    return () => {
+      dataEvents.removeEventListener("daybook", handler);
+      dataEvents.removeEventListener("data:changed", handler);
+    };
+  }, [loadData, loadDates, refreshPane]);
 
   const summaryStats = useMemo(() => {
     const visible = entries.filter(e => dateFilter === "All" || e.date === dateFilter);
