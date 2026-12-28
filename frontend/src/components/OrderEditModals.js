@@ -349,10 +349,10 @@ export default function OrderEditModals({ editing, settlementOpen = false }) {
                 ))}
               </div>
               <div className="flex gap-3 pt-2">
-                <Button variant="ghost" onClick={() => e.setReSettlePrompt(null)} className="flex-1 font-black uppercase tracking-widest text-[10px]">Ignore</Button>
+                <Button variant="ghost" onClick={() => (e.dismissReSettle ? e.dismissReSettle() : e.setReSettlePrompt(null))} className="flex-1 font-black uppercase tracking-widest text-[10px]">Ignore</Button>
                 <Button onClick={() => {
                   e.openSettlement?.([{ref:e.reSettlePrompt.ref, name:e.reSettlePrompt.customer}]);
-                  e.setReSettlePrompt(null);
+                  (e.dismissReSettle ? e.dismissReSettle() : e.setReSettlePrompt(null));
                 }} className="flex-1 font-black uppercase tracking-widest text-[10px] gap-2 shadow-lg shadow-primary/20">
                   Update Settlement <CaretRight size={14} weight="bold" />
                 </Button>

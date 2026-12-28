@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fmt, todayLocalISO } from "@/lib/fmt";
 import { dataEvents } from "@/lib/dataEvents";
+import SettlementPanel from "@/components/SettlementPanel";
 
 function MoveDialog({ title, onConfirm, onCancel, fields, karigars }) {
   const [values, setValues] = useState({});
@@ -476,6 +477,8 @@ export default function JobWork() {
           }
           if (Object.keys(updates).length > 1) {
             await editJobworkEmb(updates);
+            const ords = settledEmbOrders([item], updates.emb_customer_amount !== undefined ? parseFloat(updates.emb_customer_amount) : undefined);
+            if (ords.length) setSettlePromptOrders(ords);
           }
           setDialog(null);
           invalidateJobworkCache();
@@ -503,6 +506,8 @@ export default function JobWork() {
           if (!skips.emb_labour && values.emb_labour) updates.emb_labour_amount = parseFloat(values.emb_labour);
           if (!skips.emb_customer && values.emb_customer) updates.emb_customer_amount = parseFloat(values.emb_customer);
           await moveJobworkEmb(updates);
+          const ords = settledEmbOrders((data.in_progress || []).filter(i => itemIds.includes(i.id)), updates.emb_customer_amount !== undefined ? parseFloat(updates.emb_customer_amount) : undefined);
+          if (ords.length) setSettlePromptOrders(ords);
           setDialog(null);
           invalidateJobworkCache();
           // Small delay to ensure cache invalidation propagates
@@ -516,6 +521,21 @@ export default function JobWork() {
   };
 
   const closeDialog = useCallback(() => setDialog(null), []);
+
+  // Re-settlement prompt: when an embroidery amount changes on an item whose
+  // embroidery category is already settled, offer to review the settlement.
+  const [settlePromptOrders, setSettlePromptOrders] = useState(null);
+  const [settleOrders, setSettleOrders] = useState(null);
+  const settledEmbOrders = (items, newAmt) => {
+    if (newAmt === undefined || newAmt === null) return [];
+    const seen = new Set(); const out = [];
+    (items || []).forEach(i => {
+      if (!String(i.embroidery_pay_mode || "").startsWith("Settled")) return;
+      if (Math.abs((parseFloat(i.embroidery_amount) || 0) - newAmt) <= 0.01) return;
+      if (i.ref && !seen.has(i.ref)) { seen.add(i.ref); out.push({ ref: i.ref, name: i.name }); }
+    });
+    return out;
+  };
 
   return (
     <div data-testid="jobwork-page" className="space-y-6 pb-12">
@@ -643,6 +663,45 @@ export default function JobWork() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ════ RE-SETTLE PROMPT ════ */}
+      {settlePromptOrders && (
+        <div className="fixed inset-0 bg-black/60 z-[300] flex items-center justify-center p-4">
+          <Card className="max-w-md w-full shadow-2xl border-warning/30 animate-in zoom-in-95 duration-150">
+            <CardHeader className="pb-4">
+              <CardTitle className="text-lg font-black uppercase tracking-[0.2em] text-warning">Settlement Required</CardTitle>
+              <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">
+                Embroidery amount changed on settled article{settlePromptOrders.length > 1 ? "s" : ""}
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                {settlePromptOrders.map(o => (
+                  <div key={o.ref} className="flex items-center justify-between p-3 bg-muted/30 rounded-lg border border-border/50">
+                    <span className="text-[10px] font-black uppercase tracking-widest truncate">{o.name || "—"}</span>
+                    <span className="font-mono text-xs text-primary font-black shrink-0">{o.ref}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-3 pt-2">
+                <Button variant="ghost" onClick={() => setSettlePromptOrders(null)} className="flex-1 font-black uppercase tracking-widest text-[10px]">Ignore</Button>
+                <Button onClick={() => { setSettleOrders(settlePromptOrders); setSettlePromptOrders(null); }} className="flex-1 font-black uppercase tracking-widest text-[10px] gap-2 shadow-lg shadow-primary/20">
+                  Update Settlement <ArrowRight size={14} weight="bold" />
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* ════ SETTLEMENT ════ */}
+      {settleOrders && (
+        <SettlementPanel
+          orders={settleOrders}
+          onClose={() => setSettleOrders(null)}
+          onSuccess={() => { setSettleOrders(null); invalidateJobworkCache(); loadData(); }}
+        />
       )}
     </div>
   );

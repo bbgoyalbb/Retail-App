@@ -70,7 +70,10 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
   const [delAdvSel, setDelAdvSel] = useState(() => new Set());
   const [cancelConfirm, setCancelConfirm] = useState(null);
   const [mismatchPrompt, setMismatchPrompt] = useState(null);
-  const [reSettlePrompt, setReSettlePrompt] = useState(null);
+  const [reSettleQueue, setReSettleQueue] = useState([]);
+  const reSettlePrompt = reSettleQueue[0] || null;
+  const dismissReSettle = useCallback(() => setReSettleQueue(q => q.slice(1)), []);
+  const setReSettlePrompt = (v) => setReSettleQueue(v ? [v] : []);
 
   const changed = useCallback((refs, deletedRefs = []) => {
     invalidateItemsCache();
@@ -234,13 +237,13 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
       return;
     }
     // Items
-    let ok=0, fail=0, allMM=[], affRefs=new Set(), reRef=null, reCust=null, reSecs=[];
+    let ok=0, fail=0, allMM=[], affRefs=new Set(); const reMap=new Map();
     const existingIds = Object.keys(editData).filter(id => !newItemIds.includes(id));
     const existingResults = await Promise.allSettled(existingIds.map(async id => {
       const orig=originalData[id], cur=editData[id]; const ch={};
       Object.keys(cur).forEach(k=>{ if(JSON.stringify(cur[k])!==JSON.stringify(orig[k])) ch[k]=cur[k]; });
       const mm=detectMismatches(orig,cur); if(mm.length){allMM.push(...mm);affRefs.add(orig.ref);}
-      const sc=detectSettledChanges(orig,cur); if(sc.length){reRef=orig.ref;reCust=orig.name;reSecs=[...reSecs,...sc];}
+      const sc=detectSettledChanges(orig,cur); if(sc.length){const e2=reMap.get(orig.ref)||{ref:orig.ref,customer:orig.name,sections:[]}; e2.sections.push(...sc); reMap.set(orig.ref,e2);}
       if (Object.keys(ch).length) await updateItem(id, ch);
     }));
     existingResults.forEach(r => r.status === "fulfilled" ? ok++ : fail++);
@@ -249,7 +252,7 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
     setSaving(false); setSelectedSection(null); setEditData({}); setOriginalData({}); setEditItems([]); setNewItemIds([]);
     if (fail === 0) {
       if (allMM.length) setMismatchPrompt({ refs: Array.from(affRefs), mismatches: allMM });
-      else if (reRef) { setReSettlePrompt({ ref:reRef,customer:reCust,sections:reSecs }); toast({ title:"Success", description:`${ok} items saved` }); }
+      else if (reMap.size) { setReSettleQueue([...reMap.values()]); toast({ title:"Success", description:`${ok} items saved` }); }
       else { toast({ title:"Success", description:`${ok} items saved` }); }
     } else { toast({ title:"Partial Success", description:`${fail} failed, ${ok} saved`, variant: "destructive" }); }
     invalidateItemsCache();
@@ -395,7 +398,7 @@ export function useOrderEditing({ onChanged, onOpenSettlement, getOrderName }) {
       delAdvances, delAdvSel, toggleDelAdvance, closeDeleteConfirm,
       cancelConfirm, setCancelConfirm, handleCancelOrder,
       mismatchPrompt, setMismatchPrompt,
-      reSettlePrompt, setReSettlePrompt,
+      reSettlePrompt, setReSettlePrompt, dismissReSettle,
       openSettlement: onOpenSettlement,
       getOrderName,
     },
