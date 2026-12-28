@@ -6,7 +6,7 @@ import { buildGrouped } from "@/lib/groupedOrders";
 import OrderDetailPane from "@/components/OrderDetailPane";
 import SettlementPanel from "@/components/SettlementPanel";
 import { 
-  Check, Circle, ArrowsClockwise, CaretDown, 
+  Check, Circle, ArrowsClockwise, CaretDown, CurrencyDollar,
   CalendarCheck, Receipt, Wallet, Scissors, PaintBrush, 
   Tag, ChartBar, Info, Warning, CaretRight, CircleNotch as Spinner
 } from "@phosphor-icons/react";
@@ -593,6 +593,7 @@ export default function Daybook() {
   const [dates, setDates] = useState([]);
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [showSummary, setShowSummary] = useState(false);
 
   // Order detail pane state
   const [paneRef, setPaneRef] = useState(null);        // { ref, name } of the open order
@@ -758,9 +759,24 @@ export default function Daybook() {
           <h1 className="font-heading text-3xl sm:text-4xl font-black tracking-tight text-primary truncate">Daybook</h1>
           <p className="text-sm sm:text-base text-muted-foreground mt-1 font-medium line-clamp-2">Daily transaction reconciliation and tallying engine</p>
         </div>
-        <Button variant="outline" size="icon" onClick={() => { invalidateDaybookDatesCache(); loadDates(); loadData(); }} disabled={loading} className="rounded-full shadow-sm hover:rotate-180 transition-transform duration-300">
-          <ArrowsClockwise size={20} className={loading ? "animate-spin text-primary" : ""} />
-        </Button>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {!loading && summaryStats.count > 0 && (
+            <Button
+              variant={showSummary ? "default" : "outline"}
+              size="sm"
+              onClick={() => setShowSummary(s => !s)}
+              className="h-9 px-4 rounded-full text-[10px] font-black uppercase tracking-widest gap-2"
+            >
+              <CurrencyDollar size={14} weight="bold" aria-hidden="true" />
+              ₹{fmt(summaryStats.total)}
+              <span className="opacity-60">· {summaryStats.count} ops</span>
+              <CaretDown size={12} className={cn("transition-transform", showSummary && "rotate-180")} aria-hidden="true" />
+            </Button>
+          )}
+          <Button variant="outline" size="icon" onClick={() => { invalidateDaybookDatesCache(); loadDates(); loadData(); }} disabled={loading} className="rounded-full shadow-sm hover:rotate-180 transition-transform duration-300">
+            <ArrowsClockwise size={20} className={loading ? "animate-spin text-primary" : ""} />
+          </Button>
+        </div>
       </div>
 
       {/* Date pills - quick horizontal scroll for mobile/tablet */}
@@ -803,8 +819,8 @@ export default function Daybook() {
         </Button>
       </div>
 
-      {/* Summary Cards */}
-      {!loading && summaryStats.count > 0 && (
+      {/* Summary Cards — collapsed behind the header toggle */}
+      {showSummary && !loading && summaryStats.count > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <Card className="bg-primary text-primary-foreground border-none shadow-xl shadow-primary/10 overflow-hidden relative">
             <div className="absolute top-0 right-0 p-4 opacity-10">
