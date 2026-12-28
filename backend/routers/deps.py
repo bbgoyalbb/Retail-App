@@ -44,15 +44,14 @@ async def get_current_user_dep(
     db_dep = Depends(get_db),
 ):
     # Prefer Authorization header (Bearer JWT).
-    # Fall back to ?token= query param which may be either:
-    #   - a short-lived single-use download token (opaque, ~32 bytes)
-    #   - a legacy JWT (kept for any direct iframe links not yet migrated)
+    # Fall back to ?token= query param which must be a short-lived
+    # single-use download token (opaque). Legacy JWTs in URLs are
+    # rejected — they leak into logs and browser history.
     if credentials is None:
         token_qp = request.query_params.get("token")
         if token_qp:
-            # Try as download token first (opaque, fast in-memory lookup)
+            # Try as download token (opaque, fast in-memory lookup)
             from routers.auth_routes import _download_tokens, validate_download_token
-            from datetime import datetime, timezone
             entry = _download_tokens.get(token_qp)
             if entry is not None:
                 # It's a download token — validate and resolve to a DB user
@@ -65,6 +64,6 @@ async def get_current_user_dep(
                 if not user.get("is_active", True):
                     raise HTTPException(status_code=403, detail="User is disabled")
                 return user
-            # Fall through and treat as JWT
-            credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token_qp)
+            # Not a valid download token — do NOT fall back to JWT.
+            raise HTTPException(status_code=401, detail="Invalid download token")
     return await auth_module.get_current_user(credentials, db_dep)
