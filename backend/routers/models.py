@@ -91,6 +91,13 @@ class AddOnRequest(BaseModel):
     item_id: str
     addons: List[dict]  # [{name, price}]
 
+class AddOnBatchItem(BaseModel):
+    item_id: str
+    addons: List[dict]  # [{name, price}]
+
+class AddOnBatchRequest(BaseModel):
+    items: List[AddOnBatchItem] = Field(min_length=1)
+
 class StatusUpdateRequest(BaseModel):
     item_ids: List[str]
     new_status: str

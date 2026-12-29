@@ -15,27 +15,21 @@ from data_quality import round_money, determine_payment_status, build_payment_mo
 import auth as auth_module
 from auth import audit_log
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from .models import AddOnRequest, EmbEditRequest, EmbMoveRequest, MoveBackRequest, StatusUpdateRequest
+from .models import AddOnRequest, AddOnBatchRequest, EmbEditRequest, EmbMoveRequest, MoveBackRequest, StatusUpdateRequest
 from constants import TAILORING_PREV, EMB_PREV, tailoring_status_values, embroidery_status_values
 
 router = APIRouter()
 
-@router.post("/addons")
-async def add_addons(req: AddOnRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
-    item = await db.items.find_one({"id": req.item_id}, {"_id": 0})
-    if not item:
-        raise HTTPException(status_code=404, detail="Item not found")
-    if item.get("cancelled"):
-        raise HTTPException(status_code=400, detail="Cannot modify a cancelled item")
-
-    addon_names = [f"{addon.get('name', '')}({addon.get('price') or 0})" for addon in req.addons]
-    new_total = sum(float(addon.get('price') or 0) for addon in req.addons) if req.addons else 0.0
+def _addon_update_fields(item: dict, addons: list) -> tuple:
+    """Compute the $set fields for an item's add-ons. Returns (fields, desc, total)."""
+    addon_names = [f"{addon.get('name', '')}({addon.get('price') or 0})" for addon in addons]
+    new_total = sum(float(addon.get('price') or 0) for addon in addons) if addons else 0.0
     new_desc = ", ".join(addon_names) if addon_names else "N/A"
 
     existing_received = float(item.get("addon_received") or 0)
-    new_pending = 0.0 if not req.addons else round(new_total - existing_received, 2)
-    new_mode = "N/A" if not req.addons else item.get("addon_pay_mode", "Pending")
-    if req.addons:
+    new_pending = 0.0 if not addons else round(new_total - existing_received, 2)
+    new_mode = "N/A" if not addons else item.get("addon_pay_mode", "Pending")
+    if addons:
         already_settled = str(new_mode).startswith("Settled")
         if existing_received > 0 and not already_settled:
             new_mode = f"Settled - {new_mode.split(' - ', 1)[1]}" if " - " in str(new_mode) else "Settled"
@@ -48,13 +42,48 @@ async def add_addons(req: AddOnRequest, db: AsyncIOMotorDatabase = Depends(get_d
         "addon_pay_mode": new_mode,
         "addon_pending": new_pending,
     }
-    if not req.addons:
+    if not addons:
         update_fields["addon_received"] = 0
         update_fields["addon_pay_date"] = ""
+    return update_fields, new_desc, new_total
+
+
+@router.post("/addons")
+async def add_addons(req: AddOnRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    item = await db.items.find_one({"id": req.item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+    if item.get("cancelled"):
+        raise HTTPException(status_code=400, detail="Cannot modify a cancelled item")
+
+    update_fields, new_desc, new_total = _addon_update_fields(item, req.addons)
 
     await db.items.update_one({"id": req.item_id}, {"$set": update_fields})
     await audit_log(db, "add_addons", current_user, "item", req.item_id, {"addon_amount": new_total})
     return {"message": "Add-ons saved", "addon_desc": new_desc, "addon_amount": new_total}
+
+
+@router.post("/addons/batch")
+async def add_addons_batch(req: AddOnBatchRequest, db: AsyncIOMotorDatabase = Depends(get_db), current_user: dict = Depends(get_current_user_dep)):
+    """Save add-ons for many items in one request (used by the order add-on modal)."""
+    ids = [entry.item_id for entry in req.items]
+    items = await db.items.find({"id": {"$in": ids}}, {"_id": 0}).to_list(len(ids) + 1)
+    by_id = {item["id"]: item for item in items if item.get("id")}
+
+    missing = [i for i in ids if i not in by_id]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Items not found: {missing[:5]}")
+    cancelled = [i for i in ids if by_id[i].get("cancelled")]
+    if cancelled:
+        raise HTTPException(status_code=400, detail=f"Cannot modify cancelled items: {cancelled[:5]}")
+
+    ops = []
+    for entry in req.items:
+        update_fields, _, _ = _addon_update_fields(by_id[entry.item_id], entry.addons)
+        ops.append(UpdateOne({"id": entry.item_id}, {"$set": update_fields}))
+    await db.items.bulk_write(ops)
+    await audit_log(db, "add_addons_batch", current_user, "items", "", {"item_count": len(ops)})
+    return {"message": "Add-ons saved", "count": len(ops)}
 
 # ==========================================
 # JOB WORK (Status Updates)

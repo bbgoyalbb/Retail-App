@@ -1,4 +1,4 @@
-import { addAddons, assignTailoring, splitTailoring } from "@/api";
+import { addAddonsBatch, assignTailoring, splitTailoring } from "@/api";
 import { TailoringConfigurator } from "./TailoringConfigurator";
 import { AddOnConfigurator } from "./AddOnConfigurator";
 import { useToast } from "@/hooks/use-toast";
@@ -97,14 +97,9 @@ export function AddOnOverlay({ group, onClose, onSuccess }) {
 
   const handleSave = async (payload) => {
     try {
-      // In edit mode, we save each item's addons individually via API.
+      // Single batch request for all items in the order.
       // Always send each item payload so deletions are applied too.
-      for (const itemPayload of payload) {
-        await addAddons({
-          item_id: itemPayload.item_id,
-          addons: itemPayload.addons
-        });
-      }
+      await addAddonsBatch(payload);
       onSuccess();
     } catch (error) {
       console.error("Failed to save add-ons:", error);

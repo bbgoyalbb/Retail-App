@@ -159,6 +159,7 @@ export const assignTailoring = (data) => api.post("/tailoring/assign", data);
 export const splitTailoring = (data) => api.post("/tailoring/split", data);
 
 export const addAddons = (data) => api.post("/addons", data);
+export const addAddonsBatch = (items) => api.post("/addons/batch", { items }).then(r => r.data);
 
 const _jobworkCache = new Map();
 const _JOBWORK_CACHE_MAX = 20;
