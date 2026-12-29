@@ -23,6 +23,8 @@ export function TailoringConfigurator({
 }) {
   const [assignments, setAssignments] = useState([]);
   const [splitItem, setSplitItem] = useState(null);
+  const [pendingSplits, setPendingSplits] = useState([]); // edit mode: splits staged until Save
+  const splitSeq = useRef(0);
   const [articleTypes, setArticleTypes] = useState([]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -107,79 +109,47 @@ export function TailoringConfigurator({
     });
   };
 
-  const handleSplitConfirm = async (splits) => {
+  const handleSplitConfirm = (splits) => {
     const idx = assignments.findIndex(a => a.item_id === splitItem.item_id);
-    if (idx === -1) return;
-    
+    if (idx === -1) { setSplitItem(null); return; }
+
     const original = assignments[idx];
-    
-    // In edit mode, call API to actually split the item in database
-    if (mode === "edit" && onSplit) {
-      setSaving(true);
-      try {
-        // Call the split API - returns new item IDs
-        const result = await onSplit({
-          item_id: original._original_item_id || original.item_id,
-          splits: splits.map(s => ({
-            article_type: s.article_type || original.article_type,
-            qty: parseFloat(s.qty) || 0,
-            // Carry the original item's embroidery requirement to every piece —
-            // omitting it makes the backend default each split to "Not Required".
-            embroidery_status: original.embroidery_status || "Not Required"
-          }))
-        });
-        
-        // The API should return the new split item IDs
-        const newItemIds = result?.item_ids || result?.new_item_ids || [];
-        
-        // Create split assignments with the new database IDs
-        const splitAssignments = splits.map((sp, i) => ({
-          item_id: newItemIds[i] || `${original.item_id}_split_${i}_${Date.now()}`,
-          barcode: original.barcode,
-          qty: parseFloat(sp.qty) || 0,
-          article_type: sp.article_type || original.article_type,
-          embroidery_status: original.embroidery_status,
-          order_no: "",
-          delivery_date: "",
-          selected: true,
-          _original_item_id: newItemIds[i] || original._original_item_id || original.item_id
-        }));
-        
-        const newAssignments = [...assignments];
-        newAssignments.splice(idx, 1, ...splitAssignments);
-        setAssignments(newAssignments);
-        setSplitItem(null);
-      } catch (err) {
-        setMsg({ type: "error", text: err?.message || "Failed to split item" });
-      } finally {
-        setSaving(false);
-      }
-      return;
-    }
-    
-    // Create mode: client-side split only
-    const originalDbItemId = original._original_item_id || original.item_id;
-    
-    const splitAssignments = splits.map((sp, i) => ({
-      item_id: `${original.item_id}_split_${i}_${Date.now()}`,
+    const cleanSplits = splits.map(s => ({
+      article_type: s.article_type || original.article_type,
+      qty: parseFloat(s.qty) || 0,
+      // Carry the original item's embroidery requirement to every piece —
+      // omitting it makes the backend default each split to "Not Required".
+      embroidery_status: original.embroidery_status || "Not Required"
+    }));
+
+    // Stage locally in both modes — edit mode resolves these against the API
+    // on Save, so cancelling the modal never leaves orphaned split pieces.
+    const pieceIds = cleanSplits.map((_, i) => `__tmp_split_${++splitSeq.current}_${i}`);
+    const splitAssignments = cleanSplits.map((sp, i) => ({
+      item_id: pieceIds[i],
       barcode: original.barcode,
-      qty: parseFloat(sp.qty) || 0,
-      article_type: sp.article_type || original.article_type,
-      embroidery_status: original.embroidery_status,
+      qty: sp.qty,
+      article_type: sp.article_type,
+      embroidery_status: sp.embroidery_status,
       order_no: "",
       delivery_date: "",
       selected: true,
-      _original_item_id: originalDbItemId
+      _original_item_id: mode === "edit" ? pieceIds[i] : (original._original_item_id || original.item_id)
     }));
-    
-    // Replace original with split parts
+
+    if (mode === "edit" && onSplit) {
+      setPendingSplits(p => [...p, {
+        source: original._original_item_id || original.item_id,
+        piece_ids: pieceIds,
+        splits: cleanSplits
+      }]);
+    }
+
     const newAssignments = [...assignments];
     newAssignments.splice(idx, 1, ...splitAssignments);
     setAssignments(newAssignments);
     setSplitItem(null);
-    
-    // Notify parent
-    // Include _original_item_id so parent can map back to original items after split
+
     if (mode === "create" && onChange) {
       onChange(newAssignments.map(({ _original, ...rest }) => ({
         ...rest,
@@ -196,9 +166,38 @@ export function TailoringConfigurator({
     
     setSaving(true);
     try {
+      // Edit mode: apply staged splits first so pieces get real DB ids, then
+      // resolve temp ids (including chained splits of split pieces). Progress
+      // is committed after each op so a mid-save failure doesn't re-split.
+      let resolved = assignments;
+      if (mode === "edit" && onSplit && pendingSplits.length) {
+        const idMap = {};
+        let applied = 0;
+        try {
+          for (const op of pendingSplits) {
+            const sourceId = idMap[op.source] || op.source;
+            const res = await onSplit({ item_id: sourceId, splits: op.splits });
+            const realIds = res?.item_ids || [];
+            op.piece_ids.forEach((tmpId, i) => { if (realIds[i]) idMap[tmpId] = realIds[i]; });
+            applied++;
+          }
+        } finally {
+          if (applied > 0) {
+            resolved = assignments.map(a => {
+              const real = idMap[a.item_id];
+              return real ? { ...a, item_id: real, _original_item_id: real } : a;
+            });
+            setAssignments(resolved);
+            setPendingSplits(p => p.slice(applied).map(op => ({
+              ...op,
+              source: idMap[op.source] || op.source
+            })));
+          }
+        }
+      }
+
       // Build payload for save
-      // Use original DB item ID for split items so backend can find them
-      const payload = sel.map(a => ({
+      const payload = resolved.filter(a => a.selected).map(a => ({
         item_id: a._original_item_id || a.item_id,
         barcode: a.barcode,
         qty: a.qty,

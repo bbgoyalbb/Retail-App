@@ -113,6 +113,14 @@ async def split_and_assign(req: SplitTailoringRequest, db: AsyncIOMotorDatabase 
     item = await db.items.find_one({"id": req.item_id}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
+    if item.get("cancelled"):
+        raise HTTPException(status_code=400, detail="Cannot split a cancelled item")
+    existing_order = item.get("order_no")
+    if existing_order and existing_order != "N/A":
+        raise HTTPException(
+            status_code=400,
+            detail="Item is already assigned to an order — unassign it before splitting",
+        )
 
     # Fetch tailoring rates from settings instead of hardcoded values
     stored_settings = await db.settings.find_one({"key": "app_settings"}, {"_id": 0})
@@ -281,8 +289,18 @@ async def split_and_assign(req: SplitTailoringRequest, db: AsyncIOMotorDatabase 
                 status_code=409,
                 detail="Item was modified by another operation — reload and try again",
             )
-    if new_docs:
-        await db.items.insert_many(new_docs)
+    try:
+        if new_docs:
+            await db.items.insert_many(new_docs)
+    except Exception:
+        # Piece-0 was already rewritten — restore its original fields so a
+        # failed insert doesn't silently destroy quantity.
+        if first_update:
+            await db.items.update_one(
+                {"id": req.item_id},
+                {"$set": {k: item.get(k) for k in first_update}},
+            )
+        raise
 
     await audit_log(db, "split", current_user, "item", req.item_id, {"pieces": len(req.splits)})
     

@@ -321,7 +321,7 @@ class UserCreateRequest(BaseModel):
 # --- SplitItem ---
 class SplitItem(BaseModel):
     article_type: str
-    qty: float
+    qty: float = Field(gt=0)
     embroidery_status: str = "Not Required"
 
 
@@ -330,7 +330,7 @@ class SplitTailoringRequest(BaseModel):
     item_id: str
     order_no: Optional[str] = None
     delivery_date: Optional[str] = None
-    splits: List[SplitItem]
+    splits: List[SplitItem] = Field(min_length=2)
 
 
 # --- MoveBackRequest ---
