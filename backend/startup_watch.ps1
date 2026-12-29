@@ -8,7 +8,8 @@ param(
     [string]$StatusPath = "D:\Retail-App\startup_status.txt",
     [string]$UrlFile    = "D:\Retail-App\app_url.txt",
     [string]$HealthUrl  = "https://localhost:8001/health",
-    [int]$TimeoutMinutes = 10
+    [int]$TimeoutMinutes = 10,
+    [string]$DebugLog   = ""
 )
 
 $ErrorActionPreference = "SilentlyContinue"
@@ -97,23 +98,26 @@ function Read-AppUrl {
 
 function Test-BackendReady {
     $code = & curl.exe --insecure --silent --output NUL --write-out "%{http_code}" --max-time 4 $HealthUrl 2>$null
-    return ($LASTEXITCODE -eq 0 -and ($code -join "").Trim() -eq "200")
+    $ok = ($LASTEXITCODE -eq 0 -and ($code -join "").Trim() -eq "200")
+    if ($DebugLog) { Add-Content $DebugLog "tick=$script:tick code='$code' exit=$LASTEXITCODE ok=$ok phase='$lastPhase'" }
+    return $ok
 }
 
-$deadline = (Get-Date).AddMinutes($TimeoutMinutes)
-$lastPhase = ""
-$tick = 0
+$script:deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+$script:lastPhase = ""
+$script:tick = 0
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1500
 $timer.Add_Tick({
     if ($script:done) { return }
-    $tick++
+    $script:tick++
+    if ($DebugLog -and ($script:tick % 10) -eq 0) { Add-Content $DebugLog "alive tick=$script:tick visible=$($form.Visible)" }
 
     # Phase text from the launcher status file.
     $p = Read-StatusPhase
-    if ($p -and $p -ne $lastPhase) {
-        $lastPhase = $p
+    if ($p -and $p -ne $script:lastPhase) {
+        $script:lastPhase = $p
         if ($p -match 'error|failed|did not become ready') {
             $phase.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113)
         }
@@ -121,7 +125,7 @@ $timer.Add_Tick({
     }
 
     # Health check every other tick - curl blocks the UI thread briefly.
-    if (($tick % 2) -eq 0 -and (Test-BackendReady)) {
+    if (($script:tick % 2) -eq 0 -and (Test-BackendReady)) {
         $script:done = $true
         $phase.ForeColor = [System.Drawing.Color]::FromArgb(74, 222, 128)
         $phase.Text = "Ready - opening Retail App..."
@@ -137,8 +141,8 @@ $timer.Add_Tick({
         return
     }
 
-    if ((Get-Date) -gt $deadline) {
-        $deadline = (Get-Date).AddHours(1)  # extend once-message, keep waiting
+    if ((Get-Date) -gt $script:deadline) {
+        $script:deadline = (Get-Date).AddHours(1)  # extend once-message, keep waiting
         $phase.Text = "Still starting - taking longer than usual."
         $hint.Text = "Check D:\Retail-App\backend\launcher.log for details."
     }
