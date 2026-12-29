@@ -7,7 +7,9 @@ export default function SplitForm({ item, articleTypes, onConfirm, onCancel, bus
   const [splits, setSplits] = useState([{ article_type: "N/A", qty: "" }]);
   const used = splits.reduce((s, sp) => s + (parseFloat(sp.qty) || 0), 0);
   const rem = Math.round((item.qty - used) * 100) / 100;
-  const valid = Math.abs(rem) < 0.01 && splits.some(s => parseFloat(s.qty) > 0);
+  // A split needs at least 2 pieces with qty — the API rejects anything less.
+  const positiveCount = splits.filter(s => parseFloat(s.qty) > 0).length;
+  const valid = Math.abs(rem) < 0.01 && positiveCount >= 2;
 
   const update = (i, f, v) => setSplits(p => p.map((s, j) => j === i ? { ...s, [f]: v } : s));
 
