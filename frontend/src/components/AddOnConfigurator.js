@@ -60,6 +60,7 @@ export function AddOnConfigurator({
         item_id: item.id || item._id || `temp_${Date.now()}_${Math.random()}`,
         barcode: item.barcode,
         qty: item.qty,
+        price: item.price || 0,
         // addon items array: [{ name, price }, ...]
         // Use parsed addons from addon_desc, or fallback to item.addon?.items or item.addons
         addons: parsedAddons.length > 0 ? parsedAddons : (item.addon?.items || item.addons || []).map(a => ({
@@ -201,6 +202,9 @@ export function AddOnConfigurator({
                     <tr key={a.item_id} className="hover:bg-muted/10 transition-colors">
                       <td className="px-4 py-3.5">
                         <span className="font-mono text-xs font-black text-primary">{a.barcode}</span>
+                        <span className="block font-mono text-[9px] font-bold text-muted-foreground/60 mt-0.5">
+                          {a.price ? `₹${fmt(a.price)}/m` : "—"} · {a.qty}m
+                        </span>
                       </td>
                       <td className="px-4 py-3.5 text-right">
                         <span className="font-mono text-xs font-bold">{a.qty}m</span>

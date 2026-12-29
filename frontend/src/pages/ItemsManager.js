@@ -88,13 +88,16 @@ const Row = ({ index, style, data }) => {
             )}>
               {safeGroup.name}
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="outline" className="font-mono text-[9px] h-4 px-1.5 font-bold text-primary border-primary/20 bg-primary/5">
                 {safeGroup.ref}
               </Badge>
               {orderNos.length > 0 && (
-                <span className="font-mono text-[9px] font-black text-muted-foreground/40 leading-none">
-                  #{orderNos[0]}
+                <span
+                  className="font-mono text-[9px] font-black text-muted-foreground/40 leading-none"
+                  title={orderNos.map(o => `#${o}`).join(", ")}
+                >
+                  {orderNos.map(o => `#${o}`).join(", ")}
                 </span>
               )}
             </div>

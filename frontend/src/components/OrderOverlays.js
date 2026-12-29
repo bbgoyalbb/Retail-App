@@ -10,7 +10,7 @@ export function TailoringOverlay({ group, onClose, onSuccess }) {
 
   // Normalize group.items to the format expected by TailoringConfigurator
   const items = Array.isArray(group?.items)
-    ? group.items.filter(i => !i.order_no || i.order_no === "N/A" || i.tailoring_status === "Awaiting Order")
+    ? group.items.filter(i => i.cancelled !== true && (!i.order_no || i.order_no === "N/A" || i.tailoring_status === "Awaiting Order"))
     : [];
 
   const handleSplit = async ({ item_id, splits }) => {
@@ -93,7 +93,7 @@ export function TailoringOverlay({ group, onClose, onSuccess }) {
 // Thin wrapper around shared AddOnConfigurator for "edit" mode (Item Manager)
 export function AddOnOverlay({ group, onClose, onSuccess }) {
   const { toast } = useToast();
-  const items = group.items || [];
+  const items = (group.items || []).filter(i => i.cancelled !== true);
 
   const handleSave = async (payload) => {
     try {

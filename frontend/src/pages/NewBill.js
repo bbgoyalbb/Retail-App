@@ -898,6 +898,7 @@ function AddOnModal({ items, setItems, customerName, onClose }) {
     id: item.id,
     barcode: item.barcode,
     qty: item.qty,
+    price: item.price,
     addon: item.addon || { items: [] }
   }));
 
