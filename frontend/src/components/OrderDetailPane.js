@@ -577,6 +577,15 @@ export default function OrderDetailPane({ selectedGroups = [], advances = [], on
             </div>
           )}
         </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          title="Close panel"
+          className="hidden sm:flex h-9 w-9 text-muted-foreground hover:bg-muted/50 hover:text-foreground rounded-full"
+        >
+          <X size={18} weight="bold" />
+        </Button>
         <Button 
           variant="ghost" 
           size="icon" 
