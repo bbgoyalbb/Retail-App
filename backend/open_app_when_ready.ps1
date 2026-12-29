@@ -3,6 +3,7 @@ param(
     [string]$Url,
     [Parameter(Mandatory = $true)]
     [string]$LogPath,
+    [string]$StatusPath,
     [switch]$NoOpen
 )
 
@@ -11,6 +12,13 @@ $ErrorActionPreference = "Stop"
 function Write-LauncherLog {
     param([string]$Message)
     Add-Content -LiteralPath $LogPath -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Message"
+}
+
+function Write-StartupStatus {
+    param([string]$Phase, [string]$Message)
+    if ($StatusPath) {
+        try { Set-Content -LiteralPath $StatusPath -Value "$Phase|$Message" -Encoding ASCII } catch {}
+    }
 }
 
 $healthUri = [System.UriBuilder]::new($Url)
@@ -30,6 +38,7 @@ while ((Get-Date) -lt $deadline) {
     $httpStatus = ($curlOutput -join "").Trim()
     if ($curlExitCode -eq 0 -and $httpStatus -eq "200") {
         Write-LauncherLog "Backend health check succeeded."
+        Write-StartupStatus "READY" "App is ready"
         if (-not $NoOpen) {
             try {
                 Start-Process -FilePath $Url
@@ -53,4 +62,5 @@ while ((Get-Date) -lt $deadline) {
 }
 
 Write-LauncherLog "ERROR: Backend was not ready within two minutes. Last health-check result: $lastError"
+Write-StartupStatus "ERROR" "Backend did not become ready — see launcher.log"
 exit 1

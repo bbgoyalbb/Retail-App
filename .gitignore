@@ -96,3 +96,7 @@ credentials.json
 tracked_files.txt
 nul
 backend/.launcher.lock
+
+# Startup watcher runtime files
+startup_status.txt
+app_url.txt

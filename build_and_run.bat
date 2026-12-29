@@ -7,8 +7,16 @@ set "ROOT=%~dp0"
 set "BACKEND_PORT=8001"
 set "ENV_FILE=%ROOT%backend\.env"
 set "LAUNCH_LOG=%ROOT%backend\launcher.log"
+set "STATUS_FILE=%ROOT%startup_status.txt"
+set "URL_FILE=%ROOT%app_url.txt"
 set "PYTHON=%ROOT%backend\venv\Scripts\python.exe"
 > "%LAUNCH_LOG%" echo [%date% %time%] Launcher started. Arguments: %*
+
+:: Startup progress watcher (runs in the interactive user session via the
+:: "Retail App Watcher" scheduled task). It reads STATUS_FILE for phase text
+:: and polls the health endpoint itself; harmless if the task isn't registered.
+> "%STATUS_FILE%" echo STARTING^|Starting Retail App...
+schtasks /run /tn "Retail App Watcher" >nul 2>&1
 
 :: ---- Skip port check to avoid network profile changes ----
 >> "%LAUNCH_LOG%" echo [%date% %time%] Port check skipped to preserve network stability.
@@ -75,6 +83,7 @@ if "!IP!"=="" set "IP=127.0.0.1"
 goto :ip_done
 
 :ip_done
+> "%URL_FILE%" echo https://!IP!:%BACKEND_PORT%/
 
 :: ---- Step 1: Leave Windows Firewall alone ----
 :: The launcher must not mutate the machine firewall profile because some Wi‑Fi
@@ -85,6 +94,7 @@ echo [1/4] Skipping firewall changes for port %BACKEND_PORT% to avoid disrupting
 echo.
 
 :: ---- Step 2: Build React Frontend ----
+> "%STATUS_FILE%" echo BUILDING^|Building frontend — usually takes about a minute
 echo [2/4] Building React frontend for production...
 >> "%LAUNCH_LOG%" echo [%date% %time%] Entering frontend build stage.
 cd /d "%ROOT%frontend"
@@ -111,6 +121,7 @@ if exist "%ROOT%frontend\coverage" rmdir /s /q "%ROOT%frontend\coverage"
 if exist "node_modules" (
     if "%FORCE_BUILD%"=="1" (
         echo [2/4] Reinstall requested: --force
+        > "%STATUS_FILE%" echo DEPS^|Installing frontend dependencies...
         echo [2/4] Installing dependencies...
         call yarn install
         if errorlevel 1 (
@@ -123,6 +134,7 @@ if exist "node_modules" (
         echo [2/4] node_modules found; skipping yarn install. Use --force to reinstall.
     )
 ) else (
+    > "%STATUS_FILE%" echo DEPS^|Installing frontend dependencies...
     echo [2/4] Installing dependencies...
     call yarn install
     if errorlevel 1 (
@@ -148,6 +160,7 @@ if "%REBUILD_NEEDED%"=="1" (
     if exist "build" rmdir /s /q "build"
     if exist ".cache" rmdir /s /q ".cache"
     if exist "coverage" rmdir /s /q "coverage"
+    > "%STATUS_FILE%" echo BUILDING^|Building frontend — usually takes about a minute
     echo [2/4] Running yarn build...
     call yarn build
     if errorlevel 1 (
@@ -162,6 +175,7 @@ echo [2/4] Build is served directly from frontend\build; no copy needed.
 echo.
 
 :: ---- Step 4: Check and start MongoDB ----
+> "%STATUS_FILE%" echo MONGO^|Checking database service...
 echo [4/5] Checking MongoDB service status...
 >> "%LAUNCH_LOG%" echo [%date% %time%] Checking MongoDB service.
 sc query MongoDB >nul 2>&1
@@ -206,6 +220,7 @@ for /r "%ROOT%backend" %%f in (*.pyc *.pyo) do del /f /q "%%f"
 
 :: Always regenerate SSL cert to ensure it matches current network
 echo [5/5] Regenerating SSL certificate for current IP !IP!...
+> "%STATUS_FILE%" echo SSL^|Preparing security certificate...
 "%PYTHON%" "%ROOT%backend\gen_cert.py"
 if errorlevel 1 (
     echo [ERROR] SSL certificate generation failed.
@@ -214,6 +229,7 @@ if errorlevel 1 (
     exit /b 1
 )
 echo [5/5] Starting FastAPI production server on 0.0.0.0:%BACKEND_PORT%...
+> "%STATUS_FILE%" echo BACKEND^|Starting server...
 >> "%LAUNCH_LOG%" echo [%date% %time%] Starting backend server.
 >> "%LAUNCH_LOG%" echo [%date% %time%] Printing access URLs.
 echo.
@@ -246,7 +262,7 @@ echo [INFO] Starting backend in this window. Uvicorn will print when startup is 
 echo [INFO] This window stays open while the app is running. Open the LAN URL after the startup message appears.
 echo [INFO] The default browser will open automatically after the backend health check succeeds.
 >> "%LAUNCH_LOG%" echo [%date% %time%] Starting Uvicorn in the foreground with console output enabled.
-start "" /b powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%backend\open_app_when_ready.ps1" -Url "https://!IP!:%BACKEND_PORT%/" -LogPath "%LAUNCH_LOG%"
+start "" /b powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%backend\open_app_when_ready.ps1" -Url "https://!IP!:%BACKEND_PORT%/" -LogPath "%LAUNCH_LOG%" -StatusPath "%STATUS_FILE%"
 set "BROWSER_WATCHER_RESULT=!ERRORLEVEL!"
 if not "!BROWSER_WATCHER_RESULT!"=="0" (
     echo [WARN] Could not start the browser readiness check. Open the LAN URL manually.
