@@ -269,13 +269,20 @@ async def split_and_assign(req: SplitTailoringRequest, db: AsyncIOMotorDatabase 
             new_item["created_at"] = datetime.now(timezone.utc).isoformat()
             new_docs.append(new_item)
 
-    ops = []
     if first_update:
-        ops.append(db.items.update_one({"id": req.item_id}, {"$set": first_update}))
+        # Atomic compare-and-swap on qty: a concurrent or repeated split call
+        # that already rewrote this item fails here instead of silently
+        # inserting a duplicate set of pieces (qty inflation + dup barcodes).
+        res = await db.items.update_one(
+            {"id": req.item_id, "qty": original_qty}, {"$set": first_update}
+        )
+        if res.matched_count == 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Item was modified by another operation — reload and try again",
+            )
     if new_docs:
-        ops.append(db.items.insert_many(new_docs))
-    if ops:
-        await asyncio.gather(*ops)
+        await db.items.insert_many(new_docs)
 
     await audit_log(db, "split", current_user, "item", req.item_id, {"pieces": len(req.splits)})
     

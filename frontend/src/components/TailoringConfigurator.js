@@ -325,6 +325,7 @@ export function TailoringConfigurator({
                 articleTypes={articleTypes} 
                 onConfirm={handleSplitConfirm} 
                 onCancel={() => setSplitItem(null)}
+                busy={saving}
               />
             </CardContent>
           </Card>

@@ -3,7 +3,7 @@ import { Plus, Trash, CheckCircle } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export default function SplitForm({ item, articleTypes, onConfirm, onCancel }) {
+export default function SplitForm({ item, articleTypes, onConfirm, onCancel, busy = false }) {
   const [splits, setSplits] = useState([{ article_type: "N/A", qty: "" }]);
   const used = splits.reduce((s, sp) => s + (parseFloat(sp.qty) || 0), 0);
   const rem = Math.round((item.qty - used) * 100) / 100;
@@ -75,7 +75,7 @@ export default function SplitForm({ item, articleTypes, onConfirm, onCancel }) {
         </Button>
         <Button
           onClick={() => onConfirm(splits.filter(s => parseFloat(s.qty) > 0).map(s => ({ ...s, qty: parseFloat(s.qty) })))}
-          disabled={!valid}
+          disabled={!valid || busy}
           className="h-10 px-8 gap-2 text-[10px] font-black uppercase tracking-widest shadow-lg shadow-primary/20"
         >
           <CheckCircle size={16} aria-hidden="true" /> Confirm Split
