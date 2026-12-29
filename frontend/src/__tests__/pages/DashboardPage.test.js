@@ -5,7 +5,8 @@ import Dashboard from '../../pages/Dashboard';
 
 // Mock the API
 jest.mock('../../api', () => ({
-  getDashboard: jest.fn(() => Promise.resolve({ data: { stats: {} } }))
+  getDashboard: () => Promise.resolve({ data: { stats: {} } }),
+  invalidateDashboardCache: jest.fn()
 }));
 
 // Mock the AuthContext

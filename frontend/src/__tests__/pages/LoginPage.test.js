@@ -5,7 +5,9 @@ import LoginPage from '../../pages/LoginPage';
 
 // Mock the API
 jest.mock('../../api', () => ({
-  login: jest.fn()
+  login: jest.fn(),
+  getPublicSettings: () => Promise.resolve({}),
+  BACKEND_URL: ''
 }));
 
 // Mock the AuthContext
@@ -20,8 +22,8 @@ describe('LoginPage', () => {
         <LoginPage />
       </BrowserRouter>
     );
-    expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^username$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^password$/i)).toBeInTheDocument();
   });
 
   test('should have submit button', () => {
@@ -30,6 +32,6 @@ describe('LoginPage', () => {
         <LoginPage />
       </BrowserRouter>
     );
-    expect(screen.getByRole('button', { name: /login/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });
 });
