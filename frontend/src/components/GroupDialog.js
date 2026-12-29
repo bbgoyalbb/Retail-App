@@ -5,8 +5,9 @@ import { X, Plus, Trash, PencilSimple } from "@phosphor-icons/react";
 import { createGroup, updateGroup, deleteGroup, getGroup, invalidateItemsCache } from "@/api";
 import { useToast } from "@/hooks/use-toast";
 import { invalidate } from "@/lib/dataEvents";
+import { fmt } from "@/lib/fmt";
 
-export default function GroupDialog({ open, onClose, mode = "create", groupId = null, initialItems = [], allItems = [] }) {
+export default function GroupDialog({ open, onClose, mode = "create", groupId = null, initialItems = [], allItems = [], onSaved }) {
   const [groupName, setGroupName] = useState("");
   const [selectedItemIds, setSelectedItemIds] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -79,6 +80,14 @@ export default function GroupDialog({ open, onClose, mode = "create", groupId = 
           title: "Group created successfully",
           description: `"${groupName}" with ${selectedItemIds.length} article(s)`,
         });
+        // Keep the dialog open so multiple groups can be created in one session.
+        // Reset the form for the next group and let the parent refresh the list.
+        invalidateItemsCache();
+        invalidate("items");
+        onSaved?.();
+        setGroupName("");
+        setSelectedItemIds([]);
+        return;
       } else if (mode === "edit") {
         await updateGroup(groupId, selectedItemIds, groupName);
         toast({
@@ -175,6 +184,9 @@ export default function GroupDialog({ open, onClose, mode = "create", groupId = 
                       <div className="font-medium">{item.barcode}</div>
                       <div className="text-xs text-muted-foreground">
                         {item.article_type || "—"} • <span className="font-mono">{item.ref}</span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground/80 font-mono mt-0.5">
+                        {fmt(Number(item.price || 0))}/m · {item.qty ?? "—"}m
                       </div>
                       {item.group_name && (
                         <div className="text-xs text-primary font-medium mt-0.5">

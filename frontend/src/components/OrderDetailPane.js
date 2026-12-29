@@ -639,6 +639,7 @@ export default function OrderDetailPane({ selectedGroups = [], advances = [], on
       <GroupDialog
         open={showGroupDialog}
         onClose={handleGroupDialogClose}
+        onSaved={() => { invalidate("items"); onGroupChanged?.(); }}
         mode={groupDialogMode}
         groupId={editingGroupId}
         initialItems={selectedItemIds.map(id => allItems.find(i => (i._id || i.id) === id)).filter(Boolean)}
