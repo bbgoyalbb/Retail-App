@@ -76,10 +76,42 @@ async def update_item(item_id: str, req: ItemUpdateRequest, db: AsyncIOMotorData
     # must stay numeric/string since reads (invoice, aggregations) expect them.
     update_fields = {f: v for f, v in req.model_dump(exclude_unset=True, exclude_none=True).items()}
 
-    # Ref identifies the whole bill — changing it on one item would silently
-    # split the order and orphan its advances/settlements.
+    # Ref changes move the article to another bill — allowed, but guarded:
+    # settled articles are frozen (their money is recorded against the old
+    # ref's settlement/advance ledger), the target bill must share the same
+    # customer, and the bill date follows the target ref.
     if "ref" in update_fields and update_fields["ref"] != item.get("ref"):
-        raise HTTPException(status_code=400, detail="Ref cannot be changed")
+        new_ref = str(update_fields["ref"]).strip()
+        if not new_ref:
+            raise HTTPException(status_code=400, detail="Reference cannot be empty")
+        if item.get("cancelled"):
+            raise HTTPException(status_code=400, detail="Cannot change ref of a cancelled item")
+
+        for f in ("fabric_pay_mode", "tailoring_pay_mode", "embroidery_pay_mode", "addon_pay_mode"):
+            if str(item.get(f) or "").startswith("Settled"):
+                raise HTTPException(status_code=400, detail="Cannot move a settled article to another reference")
+
+        sibling = await db.items.find_one({"ref": new_ref, "cancelled": {"$ne": True}}, {"_id": 0})
+        if sibling:
+            sib_name = str(sibling.get("name") or "").strip().lower()
+            my_name = str(item.get("name") or "").strip().lower()
+            if sib_name and my_name and sib_name != my_name:
+                raise HTTPException(status_code=400, detail=f"Reference '{new_ref}' belongs to a different customer")
+            if sibling.get("date") and "date" not in update_fields:
+                update_fields["date"] = sibling["date"]
+        else:
+            # New bill ref — refs look like "14/221126" (seq/DDMMYY); derive
+            # the bill date from the suffix unless the user set one explicitly.
+            m = re.search(r"/(\d{2})(\d{2})(\d{2})$", new_ref)
+            if m and "date" not in update_fields:
+                dd, mm, yy = m.groups()
+                candidate = f"20{yy}-{mm}-{dd}"
+                try:
+                    validate_date(candidate, "bill date")
+                    update_fields["date"] = candidate
+                except ValueError:
+                    pass
+        update_fields["ref"] = new_ref
 
     # Sanity bounds on editable numerics (received/pending may legitimately
     # be negative — they store credit — so only price/qty/discount are checked).
