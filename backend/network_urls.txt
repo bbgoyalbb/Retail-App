@@ -1,7 +1,9 @@
 Retail access URLs
 
-LAN / same Wi-Fi: https://192.168.31.7:3000/
+IMPORTANT: the server is HTTPS-only. http:// will not work — always use https://
+and accept the self-signed certificate warning on the device.
+
+LAN / same Wi-Fi (frontend + API on same port): https://192.168.31.7:8001/
 LAN API: https://192.168.31.7:8001/
 Public / static IP: 59.144.172.176
-Public frontend: https://59.144.172.176:3000/
-Public API: https://59.144.172.176:8001/
+Public frontend + API: https://59.144.172.176:8001/
